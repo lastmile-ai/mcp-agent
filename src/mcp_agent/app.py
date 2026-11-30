@@ -825,8 +825,14 @@ class MCPApp:
                     return False
 
             try:
-                sig = sig if "sig" in locals() else _inspect.signature(fn)
-                for p in sig.parameters.values():
+                from mcp_agent.server.tool_adapter import resolve_tool_input_signature
+
+                base_sig = sig if "sig" in locals() else _inspect.signature(fn)
+                try:
+                    fast_ctx_sig = resolve_tool_input_signature(base_sig, fn)
+                except Exception:
+                    fast_ctx_sig = base_sig
+                for p in fast_ctx_sig.parameters.values():
                     needs_fast_ctx = False
                     if _is_fast_ctx_annotation(p.annotation):
                         needs_fast_ctx = True
