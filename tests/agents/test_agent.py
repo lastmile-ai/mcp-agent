@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -370,6 +372,41 @@ class TestAgent:
             # Should raise the exception
             with pytest.raises(Exception, match="Callback error"):
                 await agent_with_human_input.request_human_input(request)
+
+    @pytest.mark.asyncio
+    async def test_request_human_input_delivers_response_when_request_has_run_id(
+        self, mock_context
+    ):
+        """A run-scoped completion signal must still wake the human-input waiter."""
+        from mcp_agent.executor.executor import AsyncioExecutor
+
+        # Delay the callback so wait_for_signal can register before the signal is emitted.
+        async def delayed_callback(request):
+            await asyncio.sleep(0.05)
+            return HumanInputResponse(
+                request_id=request.request_id, response="Test response"
+            )
+
+        mock_context.executor = AsyncioExecutor()
+        agent = Agent(
+            name="test_agent_with_human_input",
+            instruction="You are a helpful agent.",
+            context=mock_context,
+            human_input_callback=delayed_callback,
+        )
+        request = HumanInputRequest(
+            prompt="Please provide input",
+            description="This is a test",
+            workflow_id="workflow123",
+            run_id="run-1",
+            timeout_seconds=2,
+        )
+
+        result = await agent.request_human_input(request)
+
+        assert isinstance(result, HumanInputResponse)
+        assert result.response == "Test response"
+        assert result.request_id == request.request_id
 
     #
     # Tool Listing Tests

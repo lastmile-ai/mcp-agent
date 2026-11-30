@@ -1048,6 +1048,7 @@ class Agent(BaseModel):
                 signal_name=request_id,
                 request_id=request_id,
                 workflow_id=request.workflow_id,
+                run_id=request.run_id,
                 signal_description=request.description or request.prompt,
                 timeout_seconds=request.timeout_seconds,
                 signal_type=HumanInputResponse,  # TODO: saqadri - should this be HumanInputResponse?
