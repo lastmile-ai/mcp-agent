@@ -17,11 +17,13 @@ class TestOrchestratorPrompts:
         """Test that TASK_RESULT_TEMPLATE can be formatted correctly"""
         formatted = TASK_RESULT_TEMPLATE.format(
             task_description="Test task description",
+            task_outcome="error",
             task_result="Test task result",
         )
 
         assert "Test task description" in formatted
         assert "Test task result" in formatted
+        assert "Outcome: error" in formatted
 
     def test_step_result_template(self):
         """Test that STEP_RESULT_TEMPLATE can be formatted correctly"""
