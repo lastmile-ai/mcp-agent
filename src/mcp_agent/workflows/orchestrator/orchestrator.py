@@ -1,4 +1,5 @@
 from abc import abstractmethod
+import asyncio
 import contextlib
 from dataclasses import dataclass
 from typing import (
@@ -32,6 +33,7 @@ from mcp_agent.workflows.orchestrator.orchestrator_models import (
     Step,
     StepResult,
     TaskWithResult,
+    worker_outcome_from_result,
 )
 from mcp_agent.workflows.orchestrator.orchestrator_prompts import (
     FULL_PLAN_PROMPT_TEMPLATE,
@@ -575,10 +577,20 @@ class Orchestrator(AugmentedLLM[MessageParamT, MessageT]):
             if futures:
                 results = await self.executor.execute_many(futures)
 
-        # Store task results
+        # If this step itself was cancelled (outer execute() cancelled),
+        # propagate rather than recording CancelledError as a worker outcome.
+        current = asyncio.current_task()
+        cancelling = getattr(current, "cancelling", None) if current else None
+        if cancelling is not None and cancelling() > 0:
+            raise asyncio.CancelledError()
+
+        # Store task results, keeping a distinguishable per-task outcome so a
+        # worker exception is not collapsed to the same record as a successful
+        # return with the same text.
         for task, result in zip(step.tasks, results):
+            outcome, text = worker_outcome_from_result(result)
             step_result.add_task_result(
-                TaskWithResult(**task.model_dump(), result=str(result))
+                TaskWithResult(**task.model_dump(), result=text, outcome=outcome)
             )
 
         # Synthesize overall step result
