@@ -19,7 +19,7 @@ from typing import (
 )
 
 from mcp_agent.human_input.types import HumanInputRequest
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from mcp_agent.core.context_dependent import ContextDependent
 from mcp_agent.executor.workflow_signal import (
@@ -43,7 +43,8 @@ R = TypeVar("R")
 class ExecutorConfig(BaseModel):
     """Configuration for executors."""
 
-    max_concurrent_activities: int | None = None  # Unbounded by default
+    # Unbounded by default.
+    max_concurrent_activities: int | None = Field(default=None, gt=0)
     timeout_seconds: timedelta | None = None  # No timeout by default
     retry_policy: Dict[str, Any] | None = None
 
