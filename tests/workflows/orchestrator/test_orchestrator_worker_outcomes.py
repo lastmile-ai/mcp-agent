@@ -254,6 +254,54 @@ async def test_cancelling_execute_while_a_worker_waits_does_not_replan(
     assert synthesizer_messages == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    not hasattr(asyncio.Task, "cancelling"),
+    reason="Task.cancelling() is only available on Python 3.11+",
+)
+@pytest.mark.parametrize("plan_type", ["full", "iterative"])
+async def test_preexisting_cancellation_count_does_not_discard_successful_workers(
+    real_executor_context, plan_type
+):
+    """A leftover cancelling() count must not discard successful worker results."""
+    if not hasattr(asyncio.Task, "cancelling"):
+        pytest.skip("Task.cancelling() is only available on Python 3.11+")
+
+    current = asyncio.current_task()
+    assert current is not None
+    current.cancel()
+    try:
+        await asyncio.sleep(0)
+    except asyncio.CancelledError:
+        pass
+
+    try:
+        assert current.cancelling() > 0
+        scripts = (
+            _full_planner_scripts()
+            if plan_type == "full"
+            else _iterative_planner_scripts()
+        )
+        orchestrator, planner_messages, synthesizer_messages = _build_orchestrator(
+            real_executor_context, plan_type, scripts, _success
+        )
+        params = RequestParams(use_history=False, max_iterations=5, maxTokens=1024)
+        plan_result = await orchestrator.execute(
+            objective="Recover the artifact", request_params=params
+        )
+        assert plan_result.step_results[0].task_results[0].outcome == "success"
+        assert plan_result.step_results[0].task_results[0].result == SUCCESS_TEXT
+        assert plan_result.step_results[0].task_results[1].outcome == "success"
+        assert plan_result.step_results[0].task_results[1].result == SIBLING_TEXT
+        assert len(planner_messages) == 2
+        assert len(synthesizer_messages) == 1
+        assert "Outcome: success" in planner_messages[1]
+        assert "Outcome: success" in synthesizer_messages[0]
+    finally:
+        while current.cancelling() > 0:
+            current.uncancel()
+
+
 def test_worker_outcome_from_result_distinguishes_exception_text():
     assert worker_outcome_from_result("artifact missing") == (
         "success",
