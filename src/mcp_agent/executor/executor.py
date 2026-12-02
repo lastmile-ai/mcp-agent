@@ -379,12 +379,18 @@ class AsyncioExecutor(Executor):
             ]
             pending = set(futures)
 
-            while pending:
-                done, pending = await asyncio.wait(
-                    pending, return_when=asyncio.FIRST_COMPLETED
-                )
-                for future in done:
-                    yield await future
+            try:
+                while pending:
+                    done, pending = await asyncio.wait(
+                        pending, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for future in done:
+                        yield await future
+            finally:
+                for future in futures:
+                    if not future.done():
+                        future.cancel()
+                await asyncio.gather(*futures, return_exceptions=True)
 
     @telemetry.traced()
     async def signal(
