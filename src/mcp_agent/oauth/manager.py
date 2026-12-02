@@ -91,7 +91,7 @@ def _canonicalize_url(url: str) -> str:
 
 def _candidate_resource_metadata_urls(parsed_resource: URL) -> list[str]:
     base = parsed_resource.copy_with(path="", query=None, fragment=None)
-    path = parsed_resource.path.lstrip("/")
+    path = parsed_resource.path.strip("/")
     candidates = []
     if path:
         candidates.append(
@@ -112,7 +112,7 @@ def _candidate_authorization_metadata_urls(
     parsed_authorization_server: URL,
 ) -> list[str]:
     base = parsed_authorization_server.copy_with(path="", query=None, fragment=None)
-    path = parsed_authorization_server.path.lstrip("/")
+    path = parsed_authorization_server.path.strip("/")
     candidates = []
     if path:
         candidates.append(
