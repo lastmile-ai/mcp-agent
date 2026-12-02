@@ -48,12 +48,13 @@ async def fetch_authorization_server_metadata_from_issuer(
     Returns:
         OAuthMetadata containing authorization server metadata including introspection_endpoint
     """
-    from httpx import URL
-
     parsed_url = URL(issuer_url)
+    issuer_path = parsed_url.path.rstrip("/")
     metadata_url = str(
         parsed_url.copy_with(
-            path="/.well-known/oauth-authorization-server" + parsed_url.path
+            path=f"/.well-known/oauth-authorization-server{issuer_path}",
+            query=None,
+            fragment=None,
         )
     )
     return await fetch_authorization_server_metadata(client, metadata_url)

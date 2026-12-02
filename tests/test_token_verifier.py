@@ -82,7 +82,46 @@ async def test_fetch_introspection_endpoint_with_path():
 
     # Verify the well-known URL was constructed correctly
     call_args = verifier._client.get.call_args[0]
-    assert "/.well-known/oauth-authorization-server/tenants/abc" in call_args[0]
+    assert (
+        call_args[0]
+        == "https://auth.example.com/.well-known/oauth-authorization-server/tenants/abc"
+    )
+
+    await verifier.aclose()
+
+
+@pytest.mark.asyncio
+async def test_fetch_introspection_endpoint_with_trailing_slash_path():
+    """Test fetching introspection endpoint when path-based issuer has a trailing slash."""
+    settings = MCPAuthorizationServerSettings(
+        enabled=True,
+        issuer_url="https://auth.example.com/tenants/abc/",
+        resource_server_url="https://api.example.com",
+        expected_audiences=["https://api.example.com", "https://api.example.com/"],
+    )
+
+    verifier = MCPAgentTokenVerifier(settings)
+
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.raise_for_status = Mock()
+    mock_response.json.return_value = {
+        "issuer": "https://auth.example.com/tenants/abc",
+        "authorization_endpoint": "https://auth.example.com/tenants/abc/authorize",
+        "token_endpoint": "https://auth.example.com/tenants/abc/token",
+        "introspection_endpoint": "https://auth.example.com/tenants/abc/introspect",
+        "response_types_supported": ["code"],
+    }
+
+    verifier._client.get = AsyncMock(return_value=mock_response)
+
+    endpoint = await verifier._ensure_introspection_endpoint()
+
+    assert endpoint == "https://auth.example.com/tenants/abc/introspect"
+    assert (
+        verifier._client.get.call_args[0][0]
+        == "https://auth.example.com/.well-known/oauth-authorization-server/tenants/abc"
+    )
 
     await verifier.aclose()
 

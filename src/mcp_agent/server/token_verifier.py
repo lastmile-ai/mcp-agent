@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import httpx
-from httpx import URL
 
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.provider import TokenVerifier
@@ -50,22 +49,11 @@ class MCPAgentTokenVerifier(TokenVerifier):
 
             try:
                 from mcp_agent.oauth.metadata import (
-                    fetch_authorization_server_metadata,
+                    fetch_authorization_server_metadata_from_issuer,
                 )
 
-                parsed_url = URL(str(self._settings.issuer_url))
-                metadata_url = str(
-                    parsed_url.copy_with(
-                        path="/.well-known/oauth-authorization-server" + parsed_url.path
-                    )
-                )
-
-                # Pydantics AnyHttpUrl may add a trailing `/`, remove it
-                if metadata_url.endswith("/"):
-                    metadata_url = metadata_url[:-1]
-
-                metadata = await fetch_authorization_server_metadata(
-                    self._client, str(metadata_url)
+                metadata = await fetch_authorization_server_metadata_from_issuer(
+                    self._client, str(self._settings.issuer_url)
                 )
 
                 if not metadata.introspection_endpoint:

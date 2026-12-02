@@ -267,3 +267,69 @@ async def test_authorization_url_construction_with_trailing_slash():
         assert "authorize/?" not in url
         assert "authorize?" in url
         assert url.startswith("https://auth.example.com/authorize?")
+
+
+@pytest.mark.asyncio
+async def test_fetch_authorization_server_metadata_from_issuer_trailing_slash():
+    """RFC 8414 Section 3.1 requires stripping trailing slashes before building well-known URLs."""
+    from unittest.mock import AsyncMock, Mock
+
+    import httpx
+
+    from mcp_agent.oauth.metadata import fetch_authorization_server_metadata_from_issuer
+
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.raise_for_status = Mock()
+    mock_response.json.return_value = {
+        "issuer": "https://auth.example.com",
+        "authorization_endpoint": "https://auth.example.com/authorize",
+        "token_endpoint": "https://auth.example.com/token",
+        "response_types_supported": ["code"],
+    }
+
+    client = Mock(spec=httpx.AsyncClient)
+    client.get = AsyncMock(return_value=mock_response)
+
+    await fetch_authorization_server_metadata_from_issuer(
+        client, "https://auth.example.com/"
+    )
+    assert (
+        client.get.call_args[0][0]
+        == "https://auth.example.com/.well-known/oauth-authorization-server"
+    )
+
+    client.get.reset_mock()
+    await fetch_authorization_server_metadata_from_issuer(
+        client, "https://auth.example.com/tenants/abc/"
+    )
+    assert (
+        client.get.call_args[0][0]
+        == "https://auth.example.com/.well-known/oauth-authorization-server/tenants/abc"
+    )
+
+
+def test_candidate_metadata_urls_strip_trailing_slash_on_paths():
+    """Ensure candidate well-known discovery URLs omit trailing slashes on path components."""
+    from httpx import URL
+
+    from mcp_agent.oauth.manager import (
+        _candidate_authorization_metadata_urls,
+        _candidate_resource_metadata_urls,
+    )
+
+    auth_urls = _candidate_authorization_metadata_urls(
+        URL("https://auth.example.com/tenants/abc/")
+    )
+    assert auth_urls == [
+        "https://auth.example.com/.well-known/oauth-authorization-server/tenants/abc",
+        "https://auth.example.com/.well-known/oauth-authorization-server",
+    ]
+
+    resource_urls = _candidate_resource_metadata_urls(
+        URL("https://api.example.com/mcp/")
+    )
+    assert resource_urls == [
+        "https://api.example.com/.well-known/oauth-protected-resource/mcp",
+        "https://api.example.com/.well-known/oauth-protected-resource",
+    ]
