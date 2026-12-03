@@ -1,4 +1,7 @@
+import pytest
+
 from mcp.types import (
+    AudioContent,
     EmbeddedResource,
     GetPromptResult,
     ImageContent,
@@ -8,6 +11,54 @@ from mcp.types import (
 )
 
 from mcp_agent.utils.prompt_message_multipart import PromptMessageMultipart
+
+
+@pytest.mark.parametrize(
+    "entrypoint", ["to_multipart", "parse_get_prompt_result", "from_get_prompt_result"]
+)
+@pytest.mark.parametrize("layout", ["audio_only", "audio_first", "text_first", "roles"])
+def test_audio_prompt_roundtrip(entrypoint, layout):
+    audio = PromptMessage(
+        role="user",
+        content=AudioContent(
+            type="audio",
+            data="AA==",
+            mimeType="audio/wav",
+            _meta={"source": "microphone"},
+        ),
+    )
+    assert audio.content.meta == {"source": "microphone"}
+    text = PromptMessage(
+        role="user", content=TextContent(type="text", text="transcribe")
+    )
+    reply = PromptMessage(
+        role="assistant", content=TextContent(type="text", text="transcription")
+    )
+    messages = {
+        "audio_only": [audio],
+        "audio_first": [audio, text],
+        "text_first": [text, audio],
+        "roles": [audio, reply, audio],
+    }[layout]
+    argument = (
+        messages if entrypoint == "to_multipart" else GetPromptResult(messages=messages)
+    )
+    parts = getattr(PromptMessageMultipart, entrypoint)(argument)
+    assert [message for part in parts for message in part.from_multipart()] == messages
+    # Serialized prompts must also validate without losing the audio payload.
+    revalidated = [
+        message
+        for part in parts
+        for message in PromptMessageMultipart.model_validate_json(
+            part.model_dump_json(by_alias=True)
+        ).from_multipart()
+    ]
+    assert revalidated == messages
+    assert all(
+        message.content.meta == {"source": "microphone"}
+        for message in revalidated
+        if message.content.type == "audio"
+    )
 
 
 class TestPromptMessageMultipart:

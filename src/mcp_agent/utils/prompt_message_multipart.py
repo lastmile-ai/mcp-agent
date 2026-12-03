@@ -1,6 +1,7 @@
 from typing import List, Optional, Union
 
 from mcp.types import (
+    AudioContent,
     EmbeddedResource,
     GetPromptResult,
     ImageContent,
@@ -20,7 +21,7 @@ class PromptMessageMultipart(BaseModel):
     """
 
     role: Role
-    content: List[Union[TextContent, ImageContent, EmbeddedResource]]
+    content: List[Union[TextContent, ImageContent, AudioContent, EmbeddedResource]]
 
     @classmethod
     def to_multipart(
