@@ -24,9 +24,10 @@ def test_audio_prompt_roundtrip(entrypoint, layout):
             type="audio",
             data="AA==",
             mimeType="audio/wav",
-            meta={"source": "microphone"},
+            _meta={"source": "microphone"},
         ),
     )
+    assert audio.content.meta == {"source": "microphone"}
     text = PromptMessage(
         role="user", content=TextContent(type="text", text="transcribe")
     )
@@ -45,13 +46,19 @@ def test_audio_prompt_roundtrip(entrypoint, layout):
     parts = getattr(PromptMessageMultipart, entrypoint)(argument)
     assert [message for part in parts for message in part.from_multipart()] == messages
     # Serialized prompts must also validate without losing the audio payload.
-    assert [
+    revalidated = [
         message
         for part in parts
         for message in PromptMessageMultipart.model_validate_json(
             part.model_dump_json(by_alias=True)
         ).from_multipart()
-    ] == messages
+    ]
+    assert revalidated == messages
+    assert all(
+        message.content.meta == {"source": "microphone"}
+        for message in revalidated
+        if message.content.type == "audio"
+    )
 
 
 class TestPromptMessageMultipart:
