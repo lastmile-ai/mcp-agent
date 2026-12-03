@@ -1,5 +1,6 @@
 import asyncio
 import functools
+import inspect
 import random
 import uuid
 from abc import ABC, abstractmethod
@@ -366,17 +367,22 @@ class AsyncioExecutor(Executor):
         """
         # TODO: saqadri - validate if async with self.execution_context() is needed here
         async with self.execution_context():
-            # Create futures for all tasks
-            futures = [
-                asyncio.create_task(
-                    self._execute_task(
-                        task,
-                        *args,
-                        **kwargs,
-                    )
+            # Keep each wrapper future paired with its input so unstarted coroutine objects
+            # queued behind a semaphore are closed rather than left orphaned on early exit.
+            task_by_future = [
+                (
+                    asyncio.create_task(
+                        self._execute_task(
+                            task,
+                            *args,
+                            **kwargs,
+                        )
+                    ),
+                    task,
                 )
                 for task in tasks
             ]
+            futures = [future for future, _ in task_by_future]
             pending = set(futures)
 
             try:
@@ -391,6 +397,13 @@ class AsyncioExecutor(Executor):
                     if not future.done():
                         future.cancel()
                 await asyncio.gather(*futures, return_exceptions=True)
+                for future, task in task_by_future:
+                    if (
+                        future.cancelled()
+                        and inspect.iscoroutine(task)
+                        and inspect.getcoroutinestate(task) == inspect.CORO_CREATED
+                    ):
+                        task.close()
 
     @telemetry.traced()
     async def signal(
