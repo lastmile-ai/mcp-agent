@@ -396,14 +396,27 @@ class AsyncioExecutor(Executor):
                 for future in futures:
                     if not future.done():
                         future.cancel()
-                await asyncio.gather(*futures, return_exceptions=True)
-                for future, task in task_by_future:
-                    if (
-                        future.cancelled()
-                        and inspect.iscoroutine(task)
-                        and inspect.getcoroutinestate(task) == inspect.CORO_CREATED
-                    ):
-                        task.close()
+                # Shield the worker join so cancelling stream.aclose() does not inject a
+                # second cancellation into workers already running async cleanup, while still
+                # sweeping unstarted queued coroutines and re-raising caller cancellation.
+                join_task = asyncio.gather(*futures, return_exceptions=True)
+                cancelled_err = None
+                try:
+                    while not join_task.done():
+                        try:
+                            await asyncio.shield(join_task)
+                        except asyncio.CancelledError as exc:
+                            cancelled_err = exc
+                    if cancelled_err is not None:
+                        raise cancelled_err
+                finally:
+                    for future, task in task_by_future:
+                        if (
+                            (future.cancelled() or not future.done())
+                            and inspect.iscoroutine(task)
+                            and inspect.getcoroutinestate(task) == inspect.CORO_CREATED
+                        ):
+                            task.close()
 
     @telemetry.traced()
     async def signal(

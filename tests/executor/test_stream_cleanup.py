@@ -231,3 +231,71 @@ async def test_stream_exit_does_not_invoke_queued_async_callable():
         finally:
             release.set()
             await stream.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_count", [1, 2])
+async def test_stream_close_cancelled_during_join_still_closes_unstarted_coroutines(
+    cancel_count,
+):
+    with telemetry.use_context(SimpleNamespace(tracer=None)):
+        limited_executor = AsyncioExecutor(
+            config=ExecutorConfig(max_concurrent_activities=1)
+        )
+        started = asyncio.Event()
+        release = asyncio.Event()
+        in_finally = asyncio.Event()
+        release_finally = asyncio.Event()
+        finalized = asyncio.Event()
+        cleanup_cancelled = False
+        tail_ran = []
+
+        async def first():
+            return "first"
+
+        async def second():
+            nonlocal cleanup_cancelled
+            started.set()
+            try:
+                await release.wait()
+                return "second"
+            finally:
+                in_finally.set()
+                try:
+                    await release_finally.wait()
+                except BaseException:
+                    cleanup_cancelled = True
+                    raise
+                finally:
+                    finalized.set()
+
+        async def tail():
+            tail_ran.append("ran")
+            return "tail"
+
+        tail_coro = tail()
+        stream = limited_executor.execute_streaming([first(), second(), tail_coro])
+        try:
+            assert await asyncio.wait_for(anext(stream), 2) == "first"
+            await asyncio.wait_for(started.wait(), 2)
+            closer = asyncio.create_task(stream.aclose())
+            await asyncio.wait_for(in_finally.wait(), 2)
+            for _ in range(cancel_count):
+                closer.cancel()
+                await asyncio.sleep(0)
+            assert not finalized.is_set()
+            assert not closer.done()
+            release_finally.set()
+            with pytest.raises(asyncio.CancelledError):
+                await closer
+            assert finalized.is_set()
+            assert not cleanup_cancelled
+            assert inspect.getcoroutinestate(tail_coro) == inspect.CORO_CLOSED
+            assert tail_ran == []
+        finally:
+            release.set()
+            release_finally.set()
+            if inspect.getcoroutinestate(tail_coro) == inspect.CORO_CREATED:
+                tail_coro.close()
+            await asyncio.wait_for(finalized.wait(), 2)
+            await stream.aclose()
