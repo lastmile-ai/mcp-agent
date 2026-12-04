@@ -1,5 +1,6 @@
 import asyncio
 import functools
+import inspect
 import random
 import uuid
 from abc import ABC, abstractmethod
@@ -366,25 +367,56 @@ class AsyncioExecutor(Executor):
         """
         # TODO: saqadri - validate if async with self.execution_context() is needed here
         async with self.execution_context():
-            # Create futures for all tasks
-            futures = [
-                asyncio.create_task(
-                    self._execute_task(
-                        task,
-                        *args,
-                        **kwargs,
-                    )
+            # Keep each wrapper future paired with its input so unstarted coroutine objects
+            # queued behind a semaphore are closed rather than left orphaned on early exit.
+            task_by_future = [
+                (
+                    asyncio.create_task(
+                        self._execute_task(
+                            task,
+                            *args,
+                            **kwargs,
+                        )
+                    ),
+                    task,
                 )
                 for task in tasks
             ]
+            futures = [future for future, _ in task_by_future]
             pending = set(futures)
 
-            while pending:
-                done, pending = await asyncio.wait(
-                    pending, return_when=asyncio.FIRST_COMPLETED
-                )
-                for future in done:
-                    yield await future
+            try:
+                while pending:
+                    done, pending = await asyncio.wait(
+                        pending, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for future in done:
+                        yield await future
+            finally:
+                for future in futures:
+                    if not future.done():
+                        future.cancel()
+                # Shield the worker join so cancelling stream.aclose() does not inject a
+                # second cancellation into workers already running async cleanup, while still
+                # sweeping unstarted queued coroutines and re-raising caller cancellation.
+                join_task = asyncio.gather(*futures, return_exceptions=True)
+                cancelled_err = None
+                try:
+                    while not join_task.done():
+                        try:
+                            await asyncio.shield(join_task)
+                        except asyncio.CancelledError as exc:
+                            cancelled_err = exc
+                    if cancelled_err is not None:
+                        raise cancelled_err
+                finally:
+                    for future, task in task_by_future:
+                        if (
+                            (future.cancelled() or not future.done())
+                            and inspect.iscoroutine(task)
+                            and inspect.getcoroutinestate(task) == inspect.CORO_CREATED
+                        ):
+                            task.close()
 
     @telemetry.traced()
     async def signal(
