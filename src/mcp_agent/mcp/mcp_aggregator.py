@@ -129,6 +129,8 @@ class MCPAggregator(ContextDependent):
         logger_name = f"{__name__}.{name}" if name else __name__
         logger = get_logger(logger_name)
 
+        self._server_load_locks: Dict[str, asyncio.Lock] = {}
+
         # Maps namespaced_tool_name -> namespaced tool info
         self._namespaced_tool_map: Dict[str, NamespacedTool] = {}
         # Maps server_name -> list of tools
@@ -321,6 +323,17 @@ class MCPAggregator(ContextDependent):
         """
         Load tools and prompts from a single server and update the index of namespaced tool/prompt names for that server.
         """
+        if server_name not in self.server_names:
+            raise ValueError(f"Server '{server_name}' not found in server list")
+
+        # Read and commit one catalog at a time per server. Otherwise an older
+        # in-flight read can replace a newer catalog after it already committed.
+        async with self._server_load_locks.setdefault(server_name, asyncio.Lock()):
+            return await self._load_server(
+                server_name, complete_catalogs=complete_catalogs
+            )
+
+    async def _load_server(self, server_name: str, *, complete_catalogs: bool):
         tracer = get_tracer(self.context)
         with tracer.start_as_current_span(
             f"{self.__class__.__name__}.load_server"
