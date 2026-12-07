@@ -5,6 +5,7 @@ import asyncio
 import time
 import threading
 from datetime import datetime
+from functools import partial
 from unittest.mock import patch, MagicMock
 
 from mcp_agent.tracing.token_counter import (
@@ -621,11 +622,15 @@ class TestTokenCounter:
         assert await token_counter.unwatch(watch_id) is True
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("callback_kind", ["direct", "bound", "inherited"])
+    @pytest.mark.parametrize(
+        "callback_kind",
+        ["direct", "bound", "inherited", "staticmethod", "classmethod", "partial", "descriptor"],
+    )
     async def test_watch_async_callable_object(self, token_counter, callback_kind):
         await token_counter.push("watch-example", "app")
 
         calls = []
+        bindings = []
         called = asyncio.Event()
         loop_thread = threading.get_ident()
 
@@ -637,13 +642,45 @@ class TestTokenCounter:
         class InheritedObserver(AsyncObserver):
             pass
 
-        observer = InheritedObserver() if callback_kind == "inherited" else AsyncObserver()
-        callback = observer.__call__ if callback_kind == "bound" else observer
-        watch_id = await token_counter.watch(callback=callback, node_name="watch-example")
+        class StaticObserver:
+            __call__ = staticmethod(AsyncObserver().__call__)
+
+        class ClassObserver:
+            @classmethod
+            async def __call__(cls, node, usage):
+                await AsyncObserver()(node, usage)
+
+        class PartialObserver:
+            __call__ = partial(AsyncObserver().__call__)
+
+        class CallDescriptor:
+            def __get__(self, instance, owner):
+                bindings.append(threading.get_ident())
+                return AsyncObserver().__call__
+
+        class DescriptorObserver:
+            __call__ = CallDescriptor()
+
+        observers = {
+            "direct": AsyncObserver(),
+            "bound": AsyncObserver().__call__,
+            "inherited": InheritedObserver(),
+            "staticmethod": StaticObserver(),
+            "classmethod": ClassObserver(),
+            "partial": PartialObserver(),
+            "descriptor": DescriptorObserver(),
+        }
+        watch_id = await token_counter.watch(
+            callback=observers[callback_kind], node_name="watch-example"
+        )
         try:
+            assert bindings == []
             await token_counter.record_usage(2, 3)
             await asyncio.wait_for(called.wait(), timeout=2)
             assert calls == [("watch-example", 5, loop_thread)]
+            if callback_kind == "descriptor":
+                assert len(bindings) == 1
+                assert bindings[0] != loop_thread
         finally:
             await token_counter.unwatch(watch_id)
 
