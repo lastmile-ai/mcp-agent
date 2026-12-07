@@ -5,6 +5,7 @@ Provides hierarchical tracking of token usage across agents and subagents.
 
 import asyncio
 import contextvars
+import inspect
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Callable, Set, Union, Tuple, Awaitable
 from datetime import datetime
@@ -1707,11 +1708,11 @@ class TokenCounter:
         async with self._lock:
             watch_id = str(uuid.uuid4())
 
-            # Detect async callbacks from both coroutine functions and callable
-            # objects whose __call__ is a coroutine function.
-            is_async = asyncio.iscoroutinefunction(callback) or (
-                callable(callback) and asyncio.iscoroutinefunction(callback.__call__)
-            )
+            is_async = asyncio.iscoroutinefunction(callback)
+            if not is_async and callable(callback):
+                # Implicit calls ignore instance attributes and explicit lookup hooks.
+                call = inspect.getattr_static(type(callback), "__call__", None)
+                is_async = inspect.isfunction(call) and asyncio.iscoroutinefunction(call)
 
             config = WatchConfig(
                 watch_id=watch_id,
