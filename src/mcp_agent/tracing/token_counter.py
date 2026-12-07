@@ -5,6 +5,8 @@ Provides hierarchical tracking of token usage across agents and subagents.
 
 import asyncio
 import contextvars
+import functools
+import inspect
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Callable, Set, Union, Tuple, Awaitable
 from datetime import datetime
@@ -455,6 +457,26 @@ class NodeUsageDetail:
 
     child_usage: List[NodeSummary]
     """Usage summary for each direct child node"""
+
+
+def _callable_declares_async_call(callback: Callable) -> bool:
+    """Return True when implicit ``callback(...)`` invocation enters a coroutine function.
+
+    Uses static type-level lookup so custom descriptors are never bound, while
+    builtin wrappers (staticmethod/classmethod/functools.partial) are unwrapped
+    to the declared function they forward to.
+    """
+    call = inspect.getattr_static(type(callback), "__call__", None)
+    while True:
+        if isinstance(call, (staticmethod, classmethod)):
+            call = call.__func__
+        elif isinstance(call, functools.partial):
+            call = call.func
+        elif inspect.ismethod(call):
+            call = call.__func__
+        else:
+            break
+    return inspect.isfunction(call) and asyncio.iscoroutinefunction(call)
 
 
 class TokenCounter:
@@ -1707,8 +1729,10 @@ class TokenCounter:
         async with self._lock:
             watch_id = str(uuid.uuid4())
 
-            # Detect if callback is async by checking if it's a coroutine function
             is_async = asyncio.iscoroutinefunction(callback)
+            if not is_async and callable(callback):
+                # Implicit calls ignore instance attributes and explicit lookup hooks.
+                is_async = _callable_declares_async_call(callback)
 
             config = WatchConfig(
                 watch_id=watch_id,
@@ -1885,6 +1909,7 @@ class TokenCounter:
                         config.callback,
                         node,
                         usage,
+                        loop,
                     )
             else:
                 # No event loop or closed loop
@@ -1918,15 +1943,38 @@ class TokenCounter:
 
     def _execute_callback_safely(
         self,
-        callback: Callable[[TokenNode, TokenUsage], None],
+        callback: Callable[[TokenNode, TokenUsage], Any],
         node: TokenNode,
         usage: TokenUsage,
+        loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         """Execute a sync watch callback safely in thread pool"""
         try:
-            callback(node, usage)
+            result = callback(node, usage)
         except Exception as e:
             logger.error(f"Watch callback error: {e}", exc_info=True)
+            return
+        if not inspect.isawaitable(result):
+            return
+        # A callback classified as sync can still return an awaitable when its
+        # class-level __call__ declaration is not statically recognizable; the
+        # returned awaitable must be awaited instead of dropped.
+        try:
+            if loop is not None and not loop.is_closed():
+                asyncio.run_coroutine_threadsafe(
+                    self._drain_callback_awaitable(result), loop
+                )
+            else:
+                asyncio.run(self._drain_callback_awaitable(result))
+        except Exception:
+            logger.exception("Async watch callback error")
+
+    async def _drain_callback_awaitable(self, awaitable: Awaitable) -> None:
+        """Await an awaitable returned by a callback invoked on another thread"""
+        try:
+            await awaitable
+        except Exception:
+            logger.exception("Async watch callback error")
 
     async def _execute_async_callback_safely(
         self,
