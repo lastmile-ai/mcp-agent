@@ -3,6 +3,7 @@
 import pytest
 import asyncio
 import time
+import threading
 from datetime import datetime
 from unittest.mock import patch, MagicMock
 
@@ -620,26 +621,89 @@ class TestTokenCounter:
         assert await token_counter.unwatch(watch_id) is True
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("use_bound_method", [True, False])
-    async def test_watch_async_callable_object(self, token_counter, use_bound_method):
-        """An object with an async __call__ should be awaited like a coroutine function."""
+    @pytest.mark.parametrize("callback_kind", ["direct", "bound", "inherited"])
+    async def test_watch_async_callable_object(self, token_counter, callback_kind):
         await token_counter.push("watch-example", "app")
 
         calls = []
         called = asyncio.Event()
+        loop_thread = threading.get_ident()
 
         class AsyncObserver:
             async def __call__(self, node, usage):
-                calls.append((node.name, usage.total_tokens))
+                calls.append((node.name, usage.total_tokens, threading.get_ident()))
                 called.set()
 
-        observer = AsyncObserver()
-        callback = observer.__call__ if use_bound_method else observer
+        class InheritedObserver(AsyncObserver):
+            pass
+
+        observer = InheritedObserver() if callback_kind == "inherited" else AsyncObserver()
+        callback = observer.__call__ if callback_kind == "bound" else observer
         watch_id = await token_counter.watch(callback=callback, node_name="watch-example")
         try:
             await token_counter.record_usage(2, 3)
             await asyncio.wait_for(called.wait(), timeout=2)
-            assert calls == [("watch-example", 5)]
+            assert calls == [("watch-example", 5, loop_thread)]
+        finally:
+            await token_counter.unwatch(watch_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "callback_kind", ["direct", "bound", "shadowed", "guarded", "descriptor"]
+    )
+    async def test_watch_sync_callable_uses_executor(self, token_counter, callback_kind):
+        await token_counter.push("watch-example", "app")
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        called = asyncio.Event()
+        calls = []
+        bindings = []
+
+        def callback(node, usage):
+            calls.append((node.name, usage.total_tokens, threading.get_ident()))
+            loop.call_soon_threadsafe(called.set)
+
+        class SyncObserver:
+            def __call__(self, node, usage):
+                callback(node, usage)
+
+        class GuardedObserver(SyncObserver):
+            def __getattribute__(self, name):
+                if name == "__call__":
+                    raise AssertionError("explicit __call__ lookup")
+                return super().__getattribute__(name)
+
+        class CallDescriptor:
+            def __get__(self, instance, owner):
+                bindings.append(threading.get_ident())
+                return callback
+
+        class DescriptorObserver:
+            __call__ = CallDescriptor()
+
+        async def async_callback(node, usage):
+            raise AssertionError("instance attribute must not be invoked")
+
+        observer = SyncObserver()
+        if callback_kind == "shadowed":
+            observer.__call__ = async_callback
+        elif callback_kind == "guarded":
+            observer = GuardedObserver()
+        elif callback_kind == "descriptor":
+            observer = DescriptorObserver()
+        callback_to_watch = observer.__call__ if callback_kind == "bound" else observer
+        watch_id = await token_counter.watch(
+            callback=callback_to_watch, node_name="watch-example"
+        )
+        try:
+            assert bindings == []
+            await token_counter.record_usage(2, 3)
+            await asyncio.wait_for(called.wait(), timeout=2)
+            assert len(calls) == 1
+            assert calls[0][:2] == ("watch-example", 5)
+            assert calls[0][2] != loop_thread
+            if callback_kind == "descriptor":
+                assert bindings == [calls[0][2]]
         finally:
             await token_counter.unwatch(watch_id)
 
