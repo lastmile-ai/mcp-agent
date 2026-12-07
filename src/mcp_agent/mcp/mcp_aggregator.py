@@ -129,6 +129,8 @@ class MCPAggregator(ContextDependent):
         logger_name = f"{__name__}.{name}" if name else __name__
         logger = get_logger(logger_name)
 
+        self._server_load_locks: Dict[str, asyncio.Lock] = {}
+
         # Maps namespaced_tool_name -> namespaced tool info
         self._namespaced_tool_map: Dict[str, NamespacedTool] = {}
         # Maps server_name -> list of tools
@@ -317,10 +319,21 @@ class MCPAggregator(ContextDependent):
                         f"Error during MCPAggregator cleanup: {cleanup_error}"
                     )
 
-    async def load_server(self, server_name: str):
+    async def load_server(self, server_name: str, *, complete_catalogs: bool = False):
         """
         Load tools and prompts from a single server and update the index of namespaced tool/prompt names for that server.
         """
+        if server_name not in self.server_names:
+            raise ValueError(f"Server '{server_name}' not found in server list")
+
+        # Read and commit one catalog at a time per server. Otherwise an older
+        # in-flight read can replace a newer catalog after it already committed.
+        async with self._server_load_locks.setdefault(server_name, asyncio.Lock()):
+            return await self._load_server(
+                server_name, complete_catalogs=complete_catalogs
+            )
+
+    async def _load_server(self, server_name: str, *, complete_catalogs: bool):
         tracer = get_tracer(self.context)
         with tracer.start_as_current_span(
             f"{self.__class__.__name__}.load_server"
@@ -331,7 +344,12 @@ class MCPAggregator(ContextDependent):
             if server_name not in self.server_names:
                 raise ValueError(f"Server '{server_name}' not found in server list")
 
-            _, tools, prompts, resources = await self._fetch_capabilities(server_name)
+            fetch = (
+                self._fetch_capabilities(server_name, complete_catalogs=True)
+                if complete_catalogs
+                else self._fetch_capabilities(server_name)
+            )
+            _, tools, prompts, resources = await fetch
 
             # Process tools
             async with self._tool_map_lock:
@@ -379,37 +397,61 @@ class MCPAggregator(ContextDependent):
 
             # Process prompts
             async with self._prompt_map_lock:
-                self._server_to_prompt_map[server_name] = []
-                for prompt in prompts:
-                    namespaced_prompt_name = f"{server_name}{SEP}{prompt.name}"
-                    namespaced_prompt = NamespacedPrompt(
-                        prompt=prompt,
-                        server_name=server_name,
-                        namespaced_prompt_name=namespaced_prompt_name,
-                    )
+                if prompts is None:
+                    # A failed or incomplete listing is not an authoritative empty catalog.
+                    prompts = [
+                        entry.prompt
+                        for entry in self._server_to_prompt_map.get(server_name, [])
+                    ]
+                else:
+                    for entry in self._server_to_prompt_map.get(server_name, []):
+                        key = entry.namespaced_prompt_name
+                        if self._namespaced_prompt_map.get(key) is entry:
+                            del self._namespaced_prompt_map[key]
+                    self._server_to_prompt_map[server_name] = []
+                    for prompt in prompts:
+                        namespaced_prompt_name = f"{server_name}{SEP}{prompt.name}"
+                        namespaced_prompt = NamespacedPrompt(
+                            prompt=prompt,
+                            server_name=server_name,
+                            namespaced_prompt_name=namespaced_prompt_name,
+                        )
 
-                    self._namespaced_prompt_map[namespaced_prompt_name] = (
-                        namespaced_prompt
-                    )
-                    self._server_to_prompt_map[server_name].append(namespaced_prompt)
+                        self._namespaced_prompt_map[namespaced_prompt_name] = (
+                            namespaced_prompt
+                        )
+                        self._server_to_prompt_map[server_name].append(
+                            namespaced_prompt
+                        )
 
             # Process resources
             async with self._resource_map_lock:
-                self._server_to_resource_map[server_name] = []
-                for resource in resources:
-                    namespaced_resource_name = f"{server_name}{SEP}{resource.name}"
-                    namespaced_resource = NamespacedResource(
-                        resource=resource,
-                        server_name=server_name,
-                        namespaced_resource_name=namespaced_resource_name,
-                    )
+                if resources is None:
+                    # A failed or incomplete listing is not an authoritative empty catalog.
+                    resources = [
+                        entry.resource
+                        for entry in self._server_to_resource_map.get(server_name, [])
+                    ]
+                else:
+                    for entry in self._server_to_resource_map.get(server_name, []):
+                        key = entry.namespaced_resource_name
+                        if self._namespaced_resource_map.get(key) is entry:
+                            del self._namespaced_resource_map[key]
+                    self._server_to_resource_map[server_name] = []
+                    for resource in resources:
+                        namespaced_resource_name = f"{server_name}{SEP}{resource.name}"
+                        namespaced_resource = NamespacedResource(
+                            resource=resource,
+                            server_name=server_name,
+                            namespaced_resource_name=namespaced_resource_name,
+                        )
 
-                    self._namespaced_resource_map[namespaced_resource_name] = (
-                        namespaced_resource
-                    )
-                    self._server_to_resource_map[server_name].append(
-                        namespaced_resource
-                    )
+                        self._namespaced_resource_map[namespaced_resource_name] = (
+                            namespaced_resource
+                        )
+                        self._server_to_resource_map[server_name].append(
+                            namespaced_resource
+                        )
 
             event_metadata = {
                 "server_name": server_name,
@@ -615,7 +657,7 @@ class MCPAggregator(ContextDependent):
             span.set_attribute(GEN_AI_AGENT_NAME, self.agent_name)
             if server_name:
                 span.set_attribute("server_name", server_name)
-                await self.load_server(server_name)
+                await self.load_server(server_name, complete_catalogs=True)
             else:
                 await self.load_servers(force=True)
 
@@ -1284,10 +1326,12 @@ class MCPAggregator(ContextDependent):
             return tools
 
     async def _fetch_prompts(
-        self, client: ClientSession, server_name: str
-    ) -> List[Prompt]:
+        self, client: ClientSession, server_name: str, *, complete_only: bool = False
+    ) -> List[Prompt] | None:
         # Only fetch prompts if the server supports them
         capabilities = await self.get_capabilities(server_name)
+        if capabilities is None and complete_only:
+            return None
         if not capabilities or not capabilities.prompts:
             logger.debug(f"Server '{server_name}' does not support prompts")
             return []
@@ -1297,7 +1341,7 @@ class MCPAggregator(ContextDependent):
         try:
             result = await client.list_prompts()
             if not result:
-                return prompts
+                return None if complete_only else prompts
 
             cursor = result.nextCursor
             prompts.extend(result.prompts or [])
@@ -1305,7 +1349,7 @@ class MCPAggregator(ContextDependent):
             while cursor:
                 result = await client.list_prompts(cursor=cursor)
                 if not result:
-                    return prompts
+                    return None if complete_only else prompts
 
                 cursor = result.nextCursor
                 prompts.extend(result.prompts or [])
@@ -1313,13 +1357,15 @@ class MCPAggregator(ContextDependent):
             return prompts
         except Exception as e:
             logger.error(f"Error loading prompts from server '{server_name}': {e}")
-            return prompts
+            return None if complete_only else prompts
 
     async def _fetch_resources(
-        self, client: ClientSession, server_name: str
-    ) -> list[Resource]:
+        self, client: ClientSession, server_name: str, *, complete_only: bool = False
+    ) -> list[Resource] | None:
         # Only fetch resources if the server supports them
         capabilities = await self.get_capabilities(server_name)
+        if capabilities is None and complete_only:
+            return None
         if not capabilities or not getattr(capabilities, "resources", None):
             logger.debug(f"Server '{server_name}' does not support resources")
             return []
@@ -1329,7 +1375,7 @@ class MCPAggregator(ContextDependent):
         try:
             result = await client.list_resources()
             if not result:
-                return resources
+                return None if complete_only else resources
 
             cursor = getattr(result, "nextCursor", None)
             resources.extend(getattr(result, "resources", []) or [])
@@ -1337,7 +1383,7 @@ class MCPAggregator(ContextDependent):
             while cursor:
                 result = await client.list_resources(cursor=cursor)
                 if not result:
-                    return resources
+                    return None if complete_only else resources
 
                 cursor = getattr(result, "nextCursor", None)
                 resources.extend(getattr(result, "resources", []) or [])
@@ -1345,31 +1391,33 @@ class MCPAggregator(ContextDependent):
             return resources
         except Exception as e:
             logger.error(f"Error loading resources from server '{server_name}': {e}")
-            return resources
+            return None if complete_only else resources
 
-    async def _fetch_capabilities(self, server_name: str):
-        tools: List[Tool] = []
-        prompts: List[Prompt] = []
-        resources: List[Resource] = []
+    async def _fetch_capabilities(
+        self, server_name: str, *, complete_catalogs: bool = False
+    ):
+        async def fetch(client: ClientSession):
+            return (
+                server_name,
+                await self._fetch_tools(client, server_name),
+                await self._fetch_prompts(
+                    client, server_name, complete_only=complete_catalogs
+                ),
+                await self._fetch_resources(
+                    client, server_name, complete_only=complete_catalogs
+                ),
+            )
 
         if self.connection_persistence:
             server_connection = await self._persistent_connection_manager.get_server(
                 server_name, client_session_factory=MCPAgentClientSession
             )
-            tools = await self._fetch_tools(server_connection.session, server_name)
-            prompts = await self._fetch_prompts(server_connection.session, server_name)
-            resources = await self._fetch_resources(
-                server_connection.session, server_name
-            )
-        else:
-            async with gen_client(
-                server_name, server_registry=self.context.server_registry
-            ) as client:
-                tools = await self._fetch_tools(client, server_name)
-                prompts = await self._fetch_prompts(client, server_name)
-                resources = await self._fetch_resources(client, server_name)
+            return await fetch(server_connection.session)
 
-        return server_name, tools, prompts, resources
+        async with gen_client(
+            server_name, server_registry=self.context.server_registry
+        ) as client:
+            return await fetch(client)
 
 
 class MCPCompoundServer(Server):
