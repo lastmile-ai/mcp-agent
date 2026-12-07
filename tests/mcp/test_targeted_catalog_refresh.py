@@ -1,5 +1,6 @@
 """Targeted refresh through two local stdio peers, without a model."""
 
+import asyncio
 import json
 import os
 import sys
@@ -11,7 +12,6 @@ import pytest
 from mcp_agent.config import MCPServerSettings, MCPSettings, Settings
 from mcp_agent.mcp.mcp_aggregator import MCPAggregator
 from mcp_agent.mcp.mcp_server_registry import ServerRegistry
-
 
 SERVER = """
 import asyncio
@@ -66,27 +66,13 @@ asyncio.run(main())
 """
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("mode", "expected"),
-    [
-        ("new", {"new", "retained"}),
-        ("paginated", {"new", "retained"}),
-        ("empty", set()),
-        ("first_error", {"old", "retained"}),
-        ("later_error", {"old", "retained"}),
-    ],
-)
-@pytest.mark.parametrize("kind", ["prompts", "resources"])
-async def test_targeted_refresh_replaces_only_complete_catalogs(
-    tmp_path: Path, mode: str, kind: str, expected: set[str]
-):
+@pytest.fixture
+def stdio_peers(tmp_path: Path):
     server_path = tmp_path / "fixture.py"
     server_path.write_text(SERVER, encoding="utf-8")
-    other = "prompts" if kind == "resources" else "resources"
     states = {peer: tmp_path / f"{peer}.json" for peer in ("a", "b")}
     for state in states.values():
-        state.write_text(json.dumps(dict(prompts="old", resources="old")))
+        state.write_text(json.dumps({"prompts": "old", "resources": "old"}))
     settings = Settings(
         mcp=MCPSettings(
             servers={
@@ -102,6 +88,26 @@ async def test_targeted_refresh_replaces_only_complete_catalogs(
     context = SimpleNamespace(
         tracer=None, tracing_enabled=False, server_registry=ServerRegistry(settings)
     )
+    return context, states
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("new", {"new", "retained"}),
+        ("paginated", {"new", "retained"}),
+        ("empty", set()),
+        ("first_error", {"old", "retained"}),
+        ("later_error", {"old", "retained"}),
+    ],
+)
+@pytest.mark.parametrize("kind", ["prompts", "resources"])
+async def test_targeted_refresh_replaces_only_complete_catalogs(
+    stdio_peers, mode: str, kind: str, expected: set[str]
+):
+    context, states = stdio_peers
+    other = "prompts" if kind == "resources" else "resources"
 
     async def names(aggregator, catalog, scope=None):
         result = await getattr(aggregator, f"list_{catalog}")(scope)
@@ -125,11 +131,95 @@ async def test_targeted_refresh_replaces_only_complete_catalogs(
             "b_old",
             "b_retained",
         }
-        states["a"].write_text(json.dumps(dict(prompts="new", resources="new")))
+        states["a"].write_text(json.dumps({"prompts": "new", "resources": "new"}))
         await aggregator.refresh(server_name="a")
         assert await names(aggregator, kind) == {
             "a_new",
             "a_retained",
             "b_old",
             "b_retained",
+        }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_overlapping_refreshes_commit_real_stdio_catalogs_in_order(
+    monkeypatch, stdio_peers, persistent: bool
+):
+    context, states = stdio_peers
+    first_read = asyncio.Event()
+    release_first = asyncio.Event()
+    second_attempting = asyncio.Event()
+    second_read_started = asyncio.Event()
+
+    async with MCPAggregator(
+        ["a", "b"], context=context, connection_persistence=persistent
+    ) as aggregator:
+        read = aggregator._fetch_capabilities
+
+        async def controlled_read(server, **kwargs):
+            if server != "a":
+                return await read(server, **kwargs)
+            if first_read.is_set():
+                second_read_started.set()
+                return await read(server, **kwargs)
+            result = await read(server, **kwargs)
+            # Delay only publishing the snapshot, not any protocol operation.
+            first_read.set()
+            await release_first.wait()
+            return result
+
+        async def later_refresh():
+            second_attempting.set()
+            await aggregator.refresh("a")
+
+        monkeypatch.setattr(aggregator, "_fetch_capabilities", controlled_read)
+
+        async def overlap():
+            first = asyncio.create_task(aggregator.refresh("a"))
+            later = None
+            try:
+                await first_read.wait()
+                states["a"].write_text(
+                    json.dumps({"prompts": "new", "resources": "paginated"})
+                )
+                later = asyncio.create_task(later_refresh())
+                await second_attempting.wait()
+                # Real I/O with a different server can complete while a waits.
+                states["b"].write_text(
+                    json.dumps({"prompts": "new", "resources": "empty"})
+                )
+                await aggregator.refresh("b")
+                if second_read_started.is_set():
+                    # On the no-lock control, commit the newer read first.
+                    await later
+                release_first.set()
+                await asyncio.gather(first, later)
+            finally:
+                release_first.set()
+                tasks = [first] if later is None else [first, later]
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+        await asyncio.wait_for(overlap(), timeout=15)
+
+        assert {p.name for p in (await aggregator.list_prompts("a")).prompts} == {
+            "a_new",
+            "a_retained",
+        }
+        assert {p.name for p in (await aggregator.list_prompts()).prompts} == {
+            "a_new",
+            "a_retained",
+            "b_new",
+            "b_retained",
+        }
+        assert {r.name for r in (await aggregator.list_resources("a")).resources} == {
+            "a_new",
+            "a_retained",
+        }
+        assert {r.name for r in (await aggregator.list_resources()).resources} == {
+            "a_new",
+            "a_retained",
         }
