@@ -1404,8 +1404,9 @@ class AgentTasks:
                 )
                 self.server_aggregators_for_agent[request.agent_name] = aggregator
 
-            # Bump the reference counter
-            self.agent_refcounts[agent_name] = refcount + 1
+            # Bump the reference counter unless refreshing an already referenced aggregator
+            if not (request.force and refcount > 0):
+                self.agent_refcounts[agent_name] = refcount + 1
             # Record init params for potential lazy re-initialization
             self._agent_init_params[agent_name] = (
                 list(server_names) if isinstance(server_names, list) else [],
