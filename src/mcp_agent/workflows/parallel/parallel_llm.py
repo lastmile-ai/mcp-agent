@@ -1,3 +1,4 @@
+import inspect
 from typing import Any, Callable, List, Optional, Type, TYPE_CHECKING
 
 from mcp_agent.agents.agent import Agent
@@ -99,6 +100,18 @@ class ParallelLLM(AugmentedLLM[MessageParamT, MessageT]):
             context=context,
         )
 
+    async def _call_fan_in_fn(self, responses: FanInInput) -> Any:
+        """Call the fan-in reducer once and await it only when the result is awaitable.
+
+        A plain def reducer, or a callable object, returns its value directly.
+        Awaiting that value raises TypeError. Coroutine reducers and sync
+        reducers that return a Future still need to be awaited.
+        """
+        result = self.fan_in_fn(responses)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
     @track_tokens(node_type="agent")
     async def generate(
         self,
@@ -140,7 +153,7 @@ class ParallelLLM(AugmentedLLM[MessageParamT, MessageT]):
 
             # Then, we fan-in
             if self.fan_in_fn:
-                result = await self.fan_in_fn(responses)
+                result = await self._call_fan_in_fn(responses)
             else:
                 result = await self.fan_in.generate(
                     messages=responses,
@@ -208,7 +221,7 @@ class ParallelLLM(AugmentedLLM[MessageParamT, MessageT]):
 
             # Then, we fan-in
             if self.fan_in_fn:
-                result = str(await self.fan_in_fn(responses))
+                result = str(await self._call_fan_in_fn(responses))
             else:
                 result = await self.fan_in.generate_str(
                     messages=responses,
@@ -262,7 +275,7 @@ class ParallelLLM(AugmentedLLM[MessageParamT, MessageT]):
 
             # Then, we fan-in
             if self.fan_in_fn:
-                result = await self.fan_in_fn(responses)
+                result = await self._call_fan_in_fn(responses)
             else:
                 result = await self.fan_in.generate_structured(
                     messages=responses,
