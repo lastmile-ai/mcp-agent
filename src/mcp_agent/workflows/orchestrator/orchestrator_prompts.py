@@ -1,4 +1,5 @@
 TASK_RESULT_TEMPLATE = """Task: {task_description}
+Outcome: {task_outcome}
 Result: {task_result}"""
 
 STEP_RESULT_TEMPLATE = """Step: {step_description}

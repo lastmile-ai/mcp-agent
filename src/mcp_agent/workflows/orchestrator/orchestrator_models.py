@@ -1,4 +1,5 @@
-from typing import List
+import asyncio
+from typing import List, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -55,11 +56,22 @@ class Plan(BaseModel):
     )
 
 
+TaskOutcome = Literal["success", "error", "cancelled", "unknown"]
+
+
 class TaskWithResult(Task):
     """An individual task with its result"""
 
     result: str = Field(
         description="Result of executing the task", default="Task completed"
+    )
+    outcome: TaskOutcome = Field(
+        description=(
+            "How the worker finished. Distinguishes a successful return from an "
+            "exception with the same text. Older task records that omit this "
+            "field are treated as unknown rather than success."
+        ),
+        default="unknown",
     )
 
     model_config = ConfigDict(extra="allow", arbitrary_types_allowed=True)
@@ -119,8 +131,35 @@ class NextStep(Step):
 def format_task_result(task_result: TaskWithResult) -> str:
     """Format a task result for display to planners"""
     return TASK_RESULT_TEMPLATE.format(
-        task_description=task_result.description, task_result=task_result.result
+        task_description=task_result.description,
+        task_outcome=task_result.outcome,
+        task_result=task_result.result,
     )
+
+
+def _is_cancelled_worker_result(result: BaseException) -> bool:
+    """Return True for asyncio cancellation and Temporal SDK cancellation errors."""
+    if isinstance(result, asyncio.CancelledError):
+        return True
+    try:
+        from temporalio.exceptions import is_cancelled_exception
+    except ImportError:
+        return False
+    return bool(is_cancelled_exception(result))
+
+
+def worker_outcome_from_result(
+    result: Union[object, BaseException],
+) -> tuple[TaskOutcome, str]:
+    """Map an executor result to a planner-visible outcome and output text."""
+    if isinstance(result, BaseException):
+        text = str(result)
+        if not text:
+            text = result.__class__.__name__
+        if _is_cancelled_worker_result(result):
+            return "cancelled", text
+        return "error", text
+    return "success", str(result)
 
 
 def format_step_result(step_result: StepResult) -> str:

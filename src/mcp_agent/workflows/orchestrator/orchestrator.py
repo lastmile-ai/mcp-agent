@@ -1,4 +1,5 @@
 from abc import abstractmethod
+import asyncio
 import contextlib
 from dataclasses import dataclass
 from typing import (
@@ -32,6 +33,7 @@ from mcp_agent.workflows.orchestrator.orchestrator_models import (
     Step,
     StepResult,
     TaskWithResult,
+    worker_outcome_from_result,
 )
 from mcp_agent.workflows.orchestrator.orchestrator_prompts import (
     FULL_PLAN_PROMPT_TEMPLATE,
@@ -528,6 +530,14 @@ class Orchestrator(AugmentedLLM[MessageParamT, MessageT]):
         futures: list[Coroutine[any, any, str]] = []
         results = []
 
+        # Snapshot cancellation before this step's awaits. A leftover
+        # Task.cancelling() count (for example after a caller caught a
+        # TaskGroup ExceptionGroup on CPython 3.11) must not be treated
+        # as cancellation of this step.
+        current = asyncio.current_task()
+        cancelling = getattr(current, "cancelling", None) if current else None
+        baseline = cancelling() if cancelling is not None else 0
+
         async with contextlib.AsyncExitStack() as stack:
             active_agents: dict[str, Agent] = {}
 
@@ -575,10 +585,19 @@ class Orchestrator(AugmentedLLM[MessageParamT, MessageT]):
             if futures:
                 results = await self.executor.execute_many(futures)
 
-        # Store task results
+        # If this step itself was cancelled (outer execute() cancelled),
+        # propagate rather than recording CancelledError as a worker outcome.
+        # CancelledError raised by execute_many is already propagated above.
+        if cancelling is not None and cancelling() > baseline:
+            raise asyncio.CancelledError()
+
+        # Store task results, keeping a distinguishable per-task outcome so a
+        # worker exception is not collapsed to the same record as a successful
+        # return with the same text.
         for task, result in zip(step.tasks, results):
+            outcome, text = worker_outcome_from_result(result)
             step_result.add_task_result(
-                TaskWithResult(**task.model_dump(), result=str(result))
+                TaskWithResult(**task.model_dump(), result=text, outcome=outcome)
             )
 
         # Synthesize overall step result
