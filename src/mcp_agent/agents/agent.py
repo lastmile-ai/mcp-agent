@@ -340,32 +340,35 @@ class Agent(BaseModel):
         """
         logger.debug(f"Shutting down agent {self.name}...")
 
-        if not self.initialized:
-            logger.debug(f"Agent {self.name} is not initialized, skipping shutdown.")
-            return
+        async with self._init_lock:
+            if not self.initialized:
+                logger.debug(
+                    f"Agent {self.name} is not initialized, skipping shutdown."
+                )
+                return
 
-        tracer = get_tracer(self.context)
-        with tracer.start_as_current_span(
-            f"{self.__class__.__name__}.{self.name}.shutdown"
-        ) as span:
-            span.set_attribute(GEN_AI_AGENT_NAME, self.name)
-            span.add_event("agent_shutdown_start")
+            tracer = get_tracer(self.context)
+            with tracer.start_as_current_span(
+                f"{self.__class__.__name__}.{self.name}.shutdown"
+            ) as span:
+                span.set_attribute(GEN_AI_AGENT_NAME, self.name)
+                span.add_event("agent_shutdown_start")
 
-            executor = self.context.executor
-            result: bool = await executor.execute(
-                self._agent_tasks.shutdown_aggregator_task,
-                self.name,
-            )
-
-            if not result:
-                raise RuntimeError(
-                    f"Failed to shutdown agent {self.name}. "
-                    f"Check the server names and connection persistence settings."
+                executor = self.context.executor
+                result: bool = await executor.execute(
+                    self._agent_tasks.shutdown_aggregator_task,
+                    self.name,
                 )
 
-            self.initialized = False
-            span.add_event("agent_shutdown_complete")
-            logger.debug(f"Agent {self.name} shutdown.")
+                if not result:
+                    raise RuntimeError(
+                        f"Failed to shutdown agent {self.name}. "
+                        f"Check the server names and connection persistence settings."
+                    )
+
+                self.initialized = False
+                span.add_event("agent_shutdown_complete")
+                logger.debug(f"Agent {self.name} shutdown.")
 
     async def close(self):
         """
