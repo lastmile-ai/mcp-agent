@@ -364,3 +364,69 @@ def test_format_plan_result_includes_task_outcome():
     formatted = format_plan_result(plan_result)
     assert "Outcome: error" in formatted
     assert "Outcome: success" in formatted
+
+
+def test_missing_outcome_on_old_task_record_is_unknown():
+    """Records written before outcome existed must not be read back as success."""
+    old_failure = TaskWithResult.model_validate(
+        {"description": "Fetch artifact", "result": "artifact missing"}
+    )
+    old_cancelled = TaskWithResult.model_validate(
+        {"description": "Fetch artifact", "result": "CancelledError"}
+    )
+
+    assert "outcome" not in old_failure.model_fields_set
+    assert old_failure.outcome == "unknown"
+    assert old_cancelled.outcome == "unknown"
+    assert "Outcome: unknown" in format_task_result(old_failure)
+    assert "Outcome: success" not in format_task_result(old_failure)
+
+
+def test_explicit_success_outcome_is_preserved():
+    recorded = TaskWithResult(
+        description="Fetch artifact",
+        result="artifact missing",
+        outcome="success",
+    )
+    assert recorded.outcome == "success"
+    assert "Outcome: success" in format_task_result(recorded)
+
+
+def test_temporal_sdk_cancellation_is_recorded_as_cancelled():
+    temporal_exceptions = pytest.importorskip("temporalio.exceptions")
+    cancelled = temporal_exceptions.CancelledError("worker cancelled")
+    activity_cancelled = temporal_exceptions.ActivityError(
+        "activity cancelled",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="id",
+        activity_type="act",
+        activity_id="aid",
+        retry_state=None,
+    )
+    activity_cancelled.__cause__ = cancelled
+
+    assert temporal_exceptions.is_cancelled_exception(cancelled)
+    assert temporal_exceptions.is_cancelled_exception(activity_cancelled)
+    assert worker_outcome_from_result(cancelled) == ("cancelled", "worker cancelled")
+    assert worker_outcome_from_result(activity_cancelled) == (
+        "cancelled",
+        "activity cancelled",
+    )
+
+
+def test_temporal_activity_error_without_cancellation_stays_error():
+    temporal_exceptions = pytest.importorskip("temporalio.exceptions")
+    activity_failed = temporal_exceptions.ActivityError(
+        "activity failed",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="id",
+        activity_type="act",
+        activity_id="aid",
+        retry_state=None,
+    )
+    activity_failed.__cause__ = RuntimeError("boom")
+
+    assert not temporal_exceptions.is_cancelled_exception(activity_failed)
+    assert worker_outcome_from_result(activity_failed) == ("error", "activity failed")

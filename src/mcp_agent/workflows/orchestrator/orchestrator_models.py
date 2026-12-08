@@ -56,7 +56,7 @@ class Plan(BaseModel):
     )
 
 
-TaskOutcome = Literal["success", "error", "cancelled"]
+TaskOutcome = Literal["success", "error", "cancelled", "unknown"]
 
 
 class TaskWithResult(Task):
@@ -66,8 +66,12 @@ class TaskWithResult(Task):
         description="Result of executing the task", default="Task completed"
     )
     outcome: TaskOutcome = Field(
-        description="How the worker finished. Distinguishes a successful return from an exception with the same text.",
-        default="success",
+        description=(
+            "How the worker finished. Distinguishes a successful return from an "
+            "exception with the same text. Older task records that omit this "
+            "field are treated as unknown rather than success."
+        ),
+        default="unknown",
     )
 
     model_config = ConfigDict(extra="allow", arbitrary_types_allowed=True)
@@ -133,6 +137,17 @@ def format_task_result(task_result: TaskWithResult) -> str:
     )
 
 
+def _is_cancelled_worker_result(result: BaseException) -> bool:
+    """Return True for asyncio cancellation and Temporal SDK cancellation errors."""
+    if isinstance(result, asyncio.CancelledError):
+        return True
+    try:
+        from temporalio.exceptions import is_cancelled_exception
+    except ImportError:
+        return False
+    return bool(is_cancelled_exception(result))
+
+
 def worker_outcome_from_result(
     result: Union[object, BaseException],
 ) -> tuple[TaskOutcome, str]:
@@ -141,7 +156,7 @@ def worker_outcome_from_result(
         text = str(result)
         if not text:
             text = result.__class__.__name__
-        if isinstance(result, asyncio.CancelledError):
+        if _is_cancelled_worker_result(result):
             return "cancelled", text
         return "error", text
     return "success", str(result)
