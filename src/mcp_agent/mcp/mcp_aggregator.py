@@ -163,7 +163,9 @@ class MCPAggregator(ContextDependent):
                 return
 
             # Keep a connection manager to manage persistent connections for this aggregator
-            if self.connection_persistence:
+            if self.connection_persistence and (
+                not self.initialized or self._persistent_connection_manager is None
+            ):
                 # Try to get existing connection manager from context
                 # TODO: saqadri (FA1) - verify
                 # Initialize connection manager tracking on the context if not present
@@ -191,7 +193,7 @@ class MCPAggregator(ContextDependent):
 
                     self._persistent_connection_manager = connection_manager
 
-            await self.load_servers()
+            await self.load_servers(force=force)
             span.add_event("initialized")
             self.initialized = True
 
