@@ -1,0 +1,23 @@
+$schema: ../../../schema/mcp-agent.config.schema.json
+
+execution_engine: asyncio
+logger:
+  transports: [console]
+  level: info
+  progress_display: true
+
+mcp:
+  servers:
+    # battle.training exposes a remote MCP server over Streamable HTTP.
+    # Read tools (get_bot, get_cup, list_matches, get_match, get_ladder)
+    # need no account key. Write tools (create_bot, upload_version,
+    # scrimmage, enrol_ladder) take the account key as a tool argument.
+    battle-training:
+      transport: streamable_http
+      url: "https://api.battle.training/mcp"
+      http_timeout_seconds: 30
+      read_timeout_seconds: 120
+
+openai:
+  # Secrets (API keys, etc.) are stored in an mcp_agent.secrets.yaml file which can be gitignored
+  default_model: "gpt-5"
