@@ -1,0 +1,20 @@
+$schema: ../../../schema/mcp-agent.config.schema.json
+
+execution_engine: asyncio
+logger:
+  transports: [console]
+  level: info
+
+mcp:
+  servers:
+    # battle.training hosts its own MCP server over streamable HTTP.
+    # Read-only tools (get_ladder, list_ladders, get_bot, list_matches)
+    # need no key; write tools (create_account, upload_version, ...)
+    # take the account key as a tool argument.
+    battle_training:
+      description: "battle.training tank-bot arena: ladder, bots, matches, cups"
+      transport: streamable_http
+      url: https://api.battle.training/mcp
+
+openai:
+  default_model: gpt-4o-mini
