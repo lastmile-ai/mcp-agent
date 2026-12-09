@@ -152,7 +152,7 @@ class ParallelLLM(AugmentedLLM[MessageParamT, MessageT]):
                     span.add_event(f"fan_out.{agent_name}.responses", res_attributes)
 
             # Then, we fan-in
-            if self.fan_in_fn:
+            if self.fan_in_fn is not None:
                 result = await self._call_fan_in_fn(responses)
             else:
                 result = await self.fan_in.generate(
@@ -220,7 +220,7 @@ class ParallelLLM(AugmentedLLM[MessageParamT, MessageT]):
                     span.add_event(f"fan_out.{agent_name}.responses", res_attributes)
 
             # Then, we fan-in
-            if self.fan_in_fn:
+            if self.fan_in_fn is not None:
                 result = str(await self._call_fan_in_fn(responses))
             else:
                 result = await self.fan_in.generate_str(
@@ -274,7 +274,7 @@ class ParallelLLM(AugmentedLLM[MessageParamT, MessageT]):
                     span.add_event(f"fan_out.{agent_name}.responses", res_attributes)
 
             # Then, we fan-in
-            if self.fan_in_fn:
+            if self.fan_in_fn is not None:
                 result = await self._call_fan_in_fn(responses)
             else:
                 result = await self.fan_in.generate_structured(
