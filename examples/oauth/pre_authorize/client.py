@@ -120,7 +120,7 @@ async def main():
                     await server.set_logging_level("info")
                 except Exception:
                     # Older servers may not support logging capability
-                    print("[client] Server does not support logging/setLevel")
+                    print(r"\[client] Server does not support logging/setLevel")
 
                 # List available tools
                 tools_result = await server.list_tools()

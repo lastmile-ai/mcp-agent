@@ -81,14 +81,14 @@ async def main() -> None:
             try:
                 await connection.set_logging_level("info")
             except Exception:
-                print("[client] Server does not support logging/setLevel")
+                print(r"\[client] Server does not support logging/setLevel")
 
-            print("[client] Invoking github_org_search...")
+            print(r"\[client] Invoking github_org_search...")
             result = await connection.call_tool(
                 "github_org_search",
                 {"query": "lastmile-ai"},
             )
-            print("[client] Result:")
+            print(r"\[client] Result:")
             for item in result.content or []:
                 print(item)
 
