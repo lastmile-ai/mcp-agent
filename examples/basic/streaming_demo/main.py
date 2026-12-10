@@ -149,9 +149,9 @@ async def demo_event_monitoring(agent: Agent):
         if event.type == StreamEventType.TEXT_DELTA:
             console.print(".", end="", style="dim")
         elif event.type == StreamEventType.ITERATION_START:
-            console.print(" [I]", end="", style="yellow")
+            console.print(" [I]", end="", style="yellow", markup=False)
         elif event.type == StreamEventType.ITERATION_END:
-            console.print(" [/I]", end="", style="yellow")
+            console.print(" [/I]", end="", style="yellow", markup=False)
 
     # Analyze collected events
     console.print("\n\n[bold]Event Analysis:[/bold]")

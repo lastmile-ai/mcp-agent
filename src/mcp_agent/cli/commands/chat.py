@@ -254,7 +254,8 @@ def chat(
                         llms.append(llm)
 
                     console.print(
-                        "Interactive parallel chat. Commands: /help, /servers, /tools [server], /resources [server], /models, /clear, /usage, /quit, /exit"
+                        "Interactive parallel chat. Commands: /help, /servers, /tools [server], /resources [server], /models, /clear, /usage, /quit, /exit",
+                        markup=False,
                     )
                     from mcp_agent.agents.agent import Agent as _Agent
 
@@ -269,7 +270,8 @@ def chat(
                             break
                         if inp.startswith("/help"):
                             console.print(
-                                "/servers, /tools [server], /resources [server], /models, /clear, /usage, /quit, /exit"
+                                "/servers, /tools [server], /resources [server], /models, /clear, /usage, /quit, /exit",
+                                markup=False,
                             )
                             continue
                         if inp.startswith("/clear"):
@@ -448,7 +450,8 @@ def chat(
                         context=app_obj.context,
                     )
                     console.print(
-                        "Interactive chat. Commands: /help, /servers, /tools [server], /resources [server], /models, /prompt <name> [args-json], /apply <file>, /attach <server> <resource-uri>, /history [clear], /save <file>, /clear, /usage, /quit, /exit, /model <name>"
+                        "Interactive chat. Commands: /help, /servers, /tools [server], /resources [server], /models, /prompt <name> [args-json], /apply <file>, /attach <server> <resource-uri>, /history [clear], /save <file>, /clear, /usage, /quit, /exit, /model <name>",
+                        markup=False,
                     )
                     last_output: str | None = None
                     attachments: list[str] = []
@@ -463,7 +466,8 @@ def chat(
                             break
                         if inp.startswith("/help"):
                             console.print(
-                                "/servers, /tools [server], /resources [server], /models, /prompt <name> [args-json], /apply <file>, /attach <server> <resource-uri>, /history [clear], /save <file>, /clear, /usage, /quit, /exit"
+                                "/servers, /tools [server], /resources [server], /models, /prompt <name> [args-json], /apply <file>, /attach <server> <resource-uri>, /history [clear], /save <file>, /clear, /usage, /quit, /exit",
+                                markup=False,
                             )
                             continue
                         if inp.startswith("/clear"):
@@ -569,7 +573,9 @@ def chat(
                                 # Usage: /prompt <name> [args-json]
                                 parts = inp.split(maxsplit=2)
                                 if len(parts) < 2:
-                                    console.print("Usage: /prompt <name> [args-json]")
+                                    console.print(
+                                        "Usage: /prompt <name> [args-json]", markup=False
+                                    )
                                     continue
                                 prompt_name = parts[1]
                                 args_json = parts[2] if len(parts) > 2 else None

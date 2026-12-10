@@ -152,7 +152,8 @@ async def _run_agent(
         else:
             # Interactive REPL similar to chat
             console.print(
-                "Interactive chat. Commands: /help, /servers, /tools [server], /resources [server], /usage, /quit"
+                "Interactive chat. Commands: /help, /servers, /tools [server], /resources [server], /usage, /quit",
+                markup=False,
             )
             from mcp_agent.agents.agent import Agent as _Agent
 
@@ -167,7 +168,8 @@ async def _run_agent(
                     break
                 if inp.startswith("/help"):
                     console.print(
-                        "/servers, /tools [server], /resources [server], /usage, /quit"
+                        "/servers, /tools [server], /resources [server], /usage, /quit",
+                        markup=False,
                     )
                     continue
                 if inp.startswith("/servers"):
