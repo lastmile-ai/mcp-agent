@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import re
+import stat
 import tempfile
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -186,7 +187,14 @@ def result_text(result: object) -> str:
     return block.text
 
 
+def check_state_name(path: Path) -> None:
+    # Reserve the lock namespace, including case-insensitive filesystems.
+    if path.name.rstrip(" .").casefold().endswith(".lock"):
+        raise ValueError("Cursor filename must not end in .lock")
+
+
 def load_bookmark(path: Path) -> str | None:
+    check_state_name(path)
     if path.is_symlink():
         raise ValueError("Refusing symlink cursor file")
     if not path.exists():
@@ -206,6 +214,7 @@ def load_bookmark(path: Path) -> str | None:
 
 
 def save_bookmark(path: Path, bookmark: str) -> None:
+    check_state_name(path)
     checked_bookmark(bookmark)
     if path.is_symlink():
         raise ValueError("Refusing symlink cursor file")
@@ -310,10 +319,22 @@ async def collect_session(
         raise ValueError("max_pages must be between 1 and 100")
     # Resolve parent aliases so cooperating processes use the same lock.
     state_path = state_path.parent.resolve() / state_path.name
+    check_state_name(state_path)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = state_path.with_name(state_path.name + ".lock")
-    if lock_path.is_symlink():
-        raise ValueError("Refusing symlink cursor lock")
+    # FileLock truncates its lock file on acquisition. Preserve old checkpoints
+    # and unrelated files at that name instead of treating them as locks.
+    try:
+        lock_info = lock_path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if (
+            not stat.S_ISREG(lock_info.st_mode)
+            or lock_info.st_size != 0
+            or lock_info.st_nlink != 1
+        ):
+            raise ValueError("Refusing conflicting cursor lock path")
     with FileLock(str(lock_path), timeout=0, mode=0o600):
         starting = load_bookmark(state_path)
         async with reader as fetch:

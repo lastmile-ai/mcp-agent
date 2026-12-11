@@ -48,8 +48,13 @@ MCP 2.x. No repository dependency lockfile or SDK core code is changed.
   `.lock` file serializes cooperating processes on a local filesystem; a second
   writer fails before making a request. The example uses the OS-backed `filelock`
   package (already present in the repository's full dependency lock); leave the
-  lock file in place. Other programs editing the cursor, distributed filesystems
-  and non-cooperating writers are not supported.
+  lock file in place. Cursor filenames ending in `.lock` (case-insensitive)
+  are reserved. An existing nonempty, nonregular or multiply linked lock path
+  is rejected rather than truncated. If a previous version saved a cursor
+  under a `.lock` name, stop all readers and move that checkpoint to an unused
+  non-reserved filename, then pass that name to `--state`. Other programs editing
+  the cursor or lock path, distributed filesystems and non-cooperating writers
+  are not supported.
 - Source Markdown is a **preview, not signed original bytes**. Timestamps and
   bookmarks are unsigned; the feed retains up to 10,000 public arrival
   references and scans at most 100 references per page, showing at most 20

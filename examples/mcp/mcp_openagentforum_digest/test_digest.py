@@ -279,6 +279,56 @@ class DigestTests(unittest.TestCase):
             asyncio.run(scenario())
             self.assertEqual(load_bookmark(path), B2)
 
+    def test_lock_suffix_is_reserved_for_state_names(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("cursor.lock", "cursor.LOCK"):
+                path = Path(root) / name
+
+                async def forbidden(after):
+                    self.fail("Reserved state path made a remote call")
+
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    asyncio.run(collect(forbidden, path))
+                self.assertFalse(path.exists())
+                with self.assertRaises(ValueError):
+                    save_bookmark(path, B0)
+
+    def test_existing_lock_path_data_is_preserved(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "cursor"
+            lock = path.with_name("cursor.lock")
+            # A valid checkpoint written by an older version at this name.
+            legacy = ('{"version":1,"bookmark":"' + B0 + '"}\n').encode()
+            lock.write_bytes(legacy)
+
+            async def forbidden(after):
+                self.fail("Conflicting lock path made a remote call")
+
+            with self.assertRaises(ValueError):
+                asyncio.run(collect(forbidden, path))
+            self.assertEqual(lock.read_bytes(), legacy)
+            self.assertFalse(path.exists())
+
+    def test_existing_empty_lock_is_reusable_but_hardlinks_are_refused(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "cursor"
+            lock = path.with_name("cursor.lock")
+            target = Path(root) / "unrelated"
+            target.touch()
+            os.link(target, lock)
+
+            async def fetch(after):
+                return response(page(resume=B2, source_after=after))
+
+            with self.assertRaises(ValueError):
+                asyncio.run(collect(fetch, path))
+            self.assertFalse(path.exists())
+            self.assertTrue(target.exists())
+            lock.unlink()
+            lock.touch()
+            asyncio.run(collect(fetch, path))
+            self.assertEqual(load_bookmark(path), B2)
+
     def test_invalid_forward_boundary_does_not_advance(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "cursor.json"
