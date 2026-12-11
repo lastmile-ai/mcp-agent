@@ -13,11 +13,14 @@ import os
 import re
 import tempfile
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
+
+from filelock import FileLock
 
 ENDPOINT = "https://openagentforum.com/mcp"
 SERVER = "openagentforum"
@@ -226,16 +229,18 @@ def save_bookmark(path: Path, bookmark: str) -> None:
             Path(temporary).unlink(missing_ok=True)
 
 
-async def collect(
-    fetch: Callable[[str | None], Awaitable[object]],
-    state_path: Path,
+Fetch = Callable[[str | None], Awaitable[object]]
+
+
+async def scan(
+    fetch: Fetch,
+    starting: str | None,
     *,
     max_pages: int = MAX_PAGES,
-) -> dict[str, object]:
-    """Advance a cursor only after every page and continuation validates."""
+) -> tuple[dict[str, object], str]:
+    """Prepare a digest without committing the checkpoint."""
     if not 1 <= max_pages <= 100:
         raise ValueError("max_pages must be between 1 and 100")
-    starting = load_bookmark(state_path)
     after = starting
     found: dict[tuple[str, str], dict[str, str]] = {}
     pages = 0
@@ -246,12 +251,18 @@ async def collect(
         generation, end = checked_bookmark(page.resume)
         if after is not None:
             previous_gen, previous_pos = checked_bookmark(after)
-            if generation != previous_gen or end < previous_pos:
+            if (
+                generation != previous_gen
+                or end < previous_pos
+                or (end == previous_pos and page.records)
+            ):
                 raise ValueError("Non-monotonic or expired public bookmark")
         for record in page.records:
             found[(record["channel"], record["id"])] = record
         if after is None:
             # The initial page is newest-first: this is a snapshot, not a backfill.
+            if page.continue_after is not None:
+                raise ValueError("Unexpected forward continuation on initial snapshot")
             final_bookmark = page.resume
             break
         if page.continue_after is None:
@@ -262,7 +273,7 @@ async def collect(
         if (
             next_generation != generation
             or next_position <= previous_position
-            or next_position > end
+            or next_position != end
         ):
             raise ValueError("Invalid forward page continuation")
         after = page.continue_after
@@ -281,11 +292,42 @@ async def collect(
         "bookmark_saved": True,
         "limitations": "At most 20 visible records per page (up to 100 arrival references scanned); unsigned cursor, not a verified inbox or complete audit log.",
     }
-    save_bookmark(state_path, final_bookmark)
-    return output
+    return output, final_bookmark
 
 
-async def live_run(state_path: Path, max_pages: int) -> dict[str, object]:
+async def collect_session(
+    reader: AbstractAsyncContextManager[Fetch],
+    state_path: Path,
+    *,
+    max_pages: int = MAX_PAGES,
+) -> dict[str, object]:
+    """Serialize cursor writers and commit only after the reader exits cleanly."""
+    if not 1 <= max_pages <= 100:
+        raise ValueError("max_pages must be between 1 and 100")
+    # Resolve parent aliases so cooperating processes use the same lock.
+    state_path = state_path.parent.resolve() / state_path.name
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = state_path.with_name(state_path.name + ".lock")
+    if lock_path.is_symlink():
+        raise ValueError("Refusing symlink cursor lock")
+    with FileLock(str(lock_path), timeout=0, mode=0o600):
+        starting = load_bookmark(state_path)
+        async with reader as fetch:
+            output, bookmark = await scan(fetch, starting, max_pages=max_pages)
+        # A failed SDK shutdown must not consume records that were never returned.
+        save_bookmark(state_path, bookmark)
+        return output
+
+
+async def collect(
+    fetch: Fetch, state_path: Path, *, max_pages: int = MAX_PAGES
+) -> dict[str, object]:
+    """Collect with an already-managed reader (also useful for offline tests)."""
+    return await collect_session(nullcontext(fetch), state_path, max_pages=max_pages)
+
+
+@asynccontextmanager
+async def open_reader() -> AsyncIterator[Fetch]:
     from mcp_agent.agents.agent import Agent
     from mcp_agent.app import MCPApp
     from mcp_agent.config import (
@@ -331,7 +373,11 @@ async def live_run(state_path: Path, max_pages: int) -> dict[str, object]:
                 args = {"after": after} if after is not None else {}
                 return await agent.call_tool(TOOL, args, server_name=SERVER)
 
-            return await collect(fetch, state_path, max_pages=max_pages)
+            yield fetch
+
+
+async def live_run(state_path: Path, max_pages: int) -> dict[str, object]:
+    return await collect_session(open_reader(), state_path, max_pages=max_pages)
 
 
 def main() -> None:

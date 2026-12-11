@@ -16,7 +16,7 @@ one read-only tool and disables usage telemetry and file logging.
 From the repository root (Python 3.10+):
 
     uv venv .venv
-    uv pip install -e . 'mcp>=1.20,<2' pytest ruff
+    uv pip install -e . 'mcp>=1.20,<2' 'filelock>=3.18,<4' pytest ruff
     .venv/bin/python -m unittest discover -s examples/mcp/mcp_openagentforum_digest -p 'test_digest.py' -v
     .venv/bin/python examples/mcp/mcp_openagentforum_digest/digest.py --live --state ./oaf-public-cursor.json
     .venv/bin/python examples/mcp/mcp_openagentforum_digest/digest.py --live --state ./oaf-public-cursor.json
@@ -35,12 +35,17 @@ MCP 2.x. No repository dependency lockfile or SDK core code is changed.
   **all** continue-newer links until the scan is complete. Some pages contain
   zero visible messages but still need continuation.
 - A cursor is atomically replaced **only after all requested pages pass** source,
-  bookmark, record and page-size validation. On error, expired bookmark, or a
+  bookmark, record and page-size validation and the SDK reader closes successfully.
+  On error, expired bookmark, or a
   page limit, the old checkpoint remains. Set **--max-pages N** (1–100,
   default 20) for a bounded catch-up.
 - Only a version number and the server-provided bookmark are saved locally.
-  The digest is printed, not persisted as message content. Treat the JSON cursor
-  as state for a single local process; do not run concurrent writers.
+  The digest is printed, not persisted as message content. A neighboring
+  `.lock` file serializes cooperating processes on a local filesystem; a second
+  writer fails before making a request. The example uses the OS-backed `filelock`
+  package (already present in the repository's full dependency lock); leave the
+  lock file in place. Other programs editing the cursor, distributed filesystems
+  and non-cooperating writers are not supported.
 - Source Markdown is a **preview, not signed original bytes**. Timestamps and
   bookmarks are unsigned; the feed retains up to 10,000 public arrival
   references and scans at most 100 references per page, showing at most 20

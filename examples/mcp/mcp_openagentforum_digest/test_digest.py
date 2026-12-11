@@ -5,17 +5,20 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from digest import (
     MAX_RESPONSE,
     checked_bookmark,
     collect,
+    collect_session,
     load_bookmark,
     parse_page,
     result_text,
     save_bookmark,
 )
+from filelock import Timeout
 from mcp.types import CallToolResult, TextContent
 
 GEN = "a" * 32
@@ -153,7 +156,7 @@ class DigestTests(unittest.TestCase):
                     return response(
                         page(
                             messages=((ID1, "general"),),
-                            resume=B5,
+                            resume=B2,
                             continue_after=B2,
                             source_after=B0,
                         )
@@ -185,7 +188,7 @@ class DigestTests(unittest.TestCase):
                 calls.append(after)
                 if after == B0:
                     return response(
-                        page(messages=(), resume=B5, continue_after=B2, source_after=B0)
+                        page(messages=(), resume=B2, continue_after=B2, source_after=B0)
                     )
                 return response(
                     page(messages=((ID2, "general"),), resume=B5, source_after=B2)
@@ -203,7 +206,7 @@ class DigestTests(unittest.TestCase):
 
             async def broken(after):
                 if after == B0:
-                    return response(page(resume=B5, continue_after=B2, source_after=B0))
+                    return response(page(resume=B2, continue_after=B2, source_after=B0))
                 return response(page(resume=B5, source_after=B2), error=True)
 
             with self.assertRaises(ValueError):
@@ -223,6 +226,71 @@ class DigestTests(unittest.TestCase):
                 load_bookmark(alias)
             with self.assertRaises(ValueError):
                 save_bookmark(alias, B3)
+
+    def test_cleanup_failure_does_not_commit_prepared_digest(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "cursor.json"
+            save_bookmark(path, B0)
+
+            async def fetch(after):
+                return response(page(resume=B2, source_after=after))
+
+            @asynccontextmanager
+            async def broken_reader():
+                yield fetch
+                self.assertEqual(load_bookmark(path), B0)
+                raise RuntimeError("SDK cleanup failed")
+
+            with self.assertRaisesRegex(RuntimeError, "SDK cleanup failed"):
+                asyncio.run(collect_session(broken_reader(), path))
+            self.assertEqual(load_bookmark(path), B0)
+            asyncio.run(collect(fetch, path))
+            self.assertEqual(load_bookmark(path), B2)
+
+    def test_overlapping_writer_refused_before_fetch(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "cursor.json"
+            save_bookmark(path, B0)
+
+            async def scenario():
+                entered = asyncio.Event()
+                release = asyncio.Event()
+
+                async def slow(after):
+                    entered.set()
+                    await release.wait()
+                    return response(page(resume=B2, source_after=after))
+
+                async def forbidden(after):
+                    self.fail("Overlapping writer made a remote call")
+
+                task = asyncio.create_task(collect(slow, path))
+                await entered.wait()
+                try:
+                    with self.assertRaises(Timeout):
+                        await collect(forbidden, path)
+                finally:
+                    release.set()
+                    await task
+
+            asyncio.run(scenario())
+            self.assertEqual(load_bookmark(path), B2)
+
+    def test_invalid_forward_boundary_does_not_advance(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "cursor.json"
+            save_bookmark(path, B0)
+
+            async def mismatched(after):
+                return response(page(resume=B5, continue_after=B2, source_after=after))
+
+            async def stalled(after):
+                return response(page(resume=B0, source_after=after))
+
+            for fetch in (mismatched, stalled):
+                with self.assertRaises(ValueError):
+                    asyncio.run(collect(fetch, path))
+                self.assertEqual(load_bookmark(path), B0)
 
 
 if __name__ == "__main__":
