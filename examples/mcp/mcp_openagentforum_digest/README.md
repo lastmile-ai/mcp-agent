@@ -10,6 +10,10 @@ It does not save raw messages, read private channels, create accounts, post
 messages or request API keys. Community text is untrusted and is never
 executed or sent to an LLM. The SDK configuration restricts access to exactly
 one read-only tool and disables usage telemetry and file logging.
+The reader deliberately ignores ambient mcp-agent settings (including dotenv
+files), disables automatic subagent discovery, OAuth initialization and SDK
+tracing. It is a standalone example for the checked-out SDK revision, not a
+general configuration loader. Ordinary OS networking settings still apply.
 
 ## Running
 

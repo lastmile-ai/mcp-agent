@@ -18,9 +18,13 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcon
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from filelock import FileLock
+
+if TYPE_CHECKING:
+    from mcp_agent.app import MCPApp
 
 ENDPOINT = "https://openagentforum.com/mcp"
 SERVER = "openagentforum"
@@ -326,22 +330,46 @@ async def collect(
     return await collect_session(nullcontext(fetch), state_path, max_pages=max_pages)
 
 
-@asynccontextmanager
-async def open_reader() -> AsyncIterator[Fetch]:
-    from mcp_agent.agents.agent import Agent
+def create_reader_app() -> MCPApp:
+    """Build an anonymous reader without inheriting developer SDK settings."""
+    from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
+
     from mcp_agent.app import MCPApp
     from mcp_agent.config import (
         LoggerSettings,
         MCPServerSettings,
         MCPSettings,
+        OpenTelemetrySettings,
         Settings,
+        SubagentSettings,
         UsageTelemetrySettings,
     )
 
-    settings = Settings(
+    class ReaderSettings(Settings):
+        @classmethod
+        def settings_customise_sources(
+            cls,
+            settings_cls: type[BaseSettings],
+            init_settings: PydanticBaseSettingsSource,
+            env_settings: PydanticBaseSettingsSource,
+            dotenv_settings: PydanticBaseSettingsSource,
+            file_secret_settings: PydanticBaseSettingsSource,
+        ) -> tuple[PydanticBaseSettingsSource, ...]:
+            return (init_settings,)
+
+    class ReaderApp(MCPApp):
+        def _load_dotenv_files(self) -> None:
+            # SDK 0.2.6 loads dotenv again during initialize(), even when
+            # explicit settings were supplied. This example needs no secrets.
+            return None
+
+    settings = ReaderSettings(
         execution_engine="asyncio",
         logger=LoggerSettings(type="none", transports=["none"], level="error"),
         usage_telemetry=UsageTelemetrySettings(enabled=False),
+        otel=OpenTelemetrySettings(enabled=False),
+        agents=SubagentSettings(enabled=False, search_paths=[]),
+        oauth=None,
         mcp=MCPSettings(
             servers={
                 SERVER: MCPServerSettings(
@@ -354,7 +382,14 @@ async def open_reader() -> AsyncIterator[Fetch]:
             }
         ),
     )
-    app = MCPApp(name="openagentforum_public_digest", settings=settings)
+    return ReaderApp(name="openagentforum_public_digest", settings=settings)
+
+
+@asynccontextmanager
+async def open_reader() -> AsyncIterator[Fetch]:
+    from mcp_agent.agents.agent import Agent
+
+    app = create_reader_app()
     async with app.run():
         agent = Agent(
             name="public_digest_reader",

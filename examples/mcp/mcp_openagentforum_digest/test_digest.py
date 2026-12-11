@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from digest import (
     MAX_RESPONSE,
     checked_bookmark,
     collect,
     collect_session,
+    create_reader_app,
     load_bookmark,
     parse_page,
     result_text,
@@ -291,6 +294,45 @@ class DigestTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     asyncio.run(collect(fetch, path))
                 self.assertEqual(load_bookmark(path), B0)
+
+    def test_reader_ignores_ambient_sdk_configuration_and_dotenv(self):
+        with tempfile.TemporaryDirectory() as root:
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                Path(".env").write_text(
+                    "OAF_TEST_DOTENV_MARKER=unexpected\n"
+                    "MCP__SERVERS__DOTENV__COMMAND=never-run-fixture\n",
+                    encoding="utf-8",
+                )
+                Path(".env.mcp-cloud").write_text(
+                    "OAF_TEST_CLOUD_MARKER=unexpected\n", encoding="utf-8"
+                )
+                with patch.dict(
+                    os.environ,
+                    {
+                        "OTEL__ENABLED": "true",
+                        "AGENTS__ENABLED": "true",
+                        "MCP__SERVERS__UNEXPECTED__COMMAND": "never-run-fixture",
+                    },
+                    clear=True,
+                ):
+                    app = create_reader_app()
+                    config = app.config
+                    assert config.mcp is not None
+                    assert config.otel is not None
+                    assert config.agents is not None
+                    assert config.usage_telemetry is not None
+                    self.assertEqual(set(config.mcp.servers), {"openagentforum"})
+                    self.assertFalse(config.otel.enabled)
+                    self.assertFalse(config.agents.enabled)
+                    self.assertFalse(config.usage_telemetry.enabled)
+                    self.assertIsNone(config.oauth)
+                    app._apply_environment_bindings()
+                    self.assertNotIn("OAF_TEST_DOTENV_MARKER", os.environ)
+                    self.assertNotIn("OAF_TEST_CLOUD_MARKER", os.environ)
+            finally:
+                os.chdir(previous)
 
 
 if __name__ == "__main__":
