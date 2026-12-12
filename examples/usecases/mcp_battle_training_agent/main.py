@@ -54,9 +54,13 @@ async def example_usage() -> None:
             )
 
             ladder = await agent.call_tool("get_ladder", {})
+            if ladder.isError:
+                raise RuntimeError(f"get_ladder failed: {text_of(ladder)}")
             logger.info("Current ladder (truncated):", data=text_of(ladder)[:2000])
 
             bot = await agent.call_tool("get_bot", {"name": BOT_NAME})
+            if bot.isError:
+                raise RuntimeError(f"get_bot failed: {text_of(bot)}")
             logger.info(f"Bot {BOT_NAME}:", data=text_of(bot)[:2000])
 
             # Next steps for a full loop (need a free account key):
