@@ -188,6 +188,7 @@ class InMemoryWorkflowRegistry(WorkflowRegistry):
         self._workflows: Dict[str, "Workflow"] = {}  # run_id -> Workflow instance
         self._tasks: Dict[str, "asyncio.Task"] = {}  # run_id -> task
         self._workflow_ids: Dict[str, List[str]] = {}  # workflow_id -> list of run_ids
+        self._workflow_id_by_run: Dict[str, str] = {}
         self._lock = asyncio.Lock()
 
     async def register(
@@ -208,36 +209,39 @@ class InMemoryWorkflowRegistry(WorkflowRegistry):
             )
 
         async with self._lock:
+            if run_id in self._workflows:
+                self._remove_run(run_id)
+
             self._workflows[run_id] = workflow
             if task:
                 self._tasks[run_id] = task
 
-            # Add run_id to the list for this workflow_id
-            if workflow_id not in self._workflow_ids:
-                self._workflow_ids[workflow_id] = []
-            self._workflow_ids[workflow_id].append(run_id)
+            # The caller can register a run under an ID different from workflow.id.
+            self._workflow_id_by_run[run_id] = workflow_id
+            self._workflow_ids.setdefault(workflow_id, []).append(run_id)
+
+    def _remove_run(self, run_id: str) -> None:
+        """Remove a registered run while holding the registry lock."""
+        self._workflows.pop(run_id)
+        self._tasks.pop(run_id, None)
+        workflow_id = self._workflow_id_by_run.pop(run_id)
+        run_ids = self._workflow_ids[workflow_id]
+        run_ids.remove(run_id)
+        if not run_ids:
+            del self._workflow_ids[workflow_id]
 
     async def unregister(
         self,
         run_id: str,
         workflow_id: str | None = None,
     ) -> None:
-        workflow = self._workflows.get(run_id)
-        workflow_id = workflow.id if workflow else workflow_id
-        if not workflow_id:
-            raise ValueError("Cannot unregister workflow: workflow_id not provided.")
-
         async with self._lock:
-            # Remove workflow and task
-            self._workflows.pop(run_id, None)
-            self._tasks.pop(run_id, None)
-
-            # Remove from workflow_ids mapping
-            if workflow_id in self._workflow_ids:
-                if run_id in self._workflow_ids[workflow_id]:
-                    self._workflow_ids[workflow_id].remove(run_id)
-                if not self._workflow_ids[workflow_id]:
-                    del self._workflow_ids[workflow_id]
+            if run_id in self._workflows:
+                self._remove_run(run_id)
+            elif not workflow_id:
+                raise ValueError(
+                    "Cannot unregister workflow: workflow_id not provided."
+                )
 
     async def get_workflow(
         self, run_id: str | None = None, workflow_id: str | None = None

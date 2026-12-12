@@ -176,6 +176,46 @@ async def test_unregister_workflow(registry):
 
 
 @pytest.mark.asyncio
+async def test_unregister_uses_the_registered_workflow_id(registry):
+    first = MagicMock(id="first")
+    latest = MagicMock(id="latest")
+    await registry.register(first, "run-1", workflow_id="shared")
+    await registry.register(latest, "run-2", workflow_id="shared")
+
+    await registry.unregister("run-2")
+
+    assert await registry.get_workflow(run_id="run-2") is None
+    assert await registry.get_workflow(workflow_id="shared") is first
+
+
+@pytest.mark.asyncio
+async def test_unregister_after_repeated_registration_restores_previous_run(registry):
+    first = MagicMock(id="shared")
+    latest = MagicMock(id="shared")
+    await registry.register(first, "run-1")
+    await registry.register(latest, "run-2")
+    await registry.register(latest, "run-2")
+
+    await registry.unregister("run-2")
+
+    assert await registry.get_workflow(workflow_id="shared") is first
+
+
+@pytest.mark.asyncio
+async def test_reassigning_run_removes_it_from_previous_workflow(registry):
+    first = MagicMock(id="original")
+    replacement = MagicMock(id="other")
+    await registry.register(first, "run-1")
+    await registry.register(MagicMock(id="original"), "run-2")
+
+    await registry.register(replacement, "run-2")
+
+    assert await registry.get_workflow(workflow_id="original") is first
+    assert await registry.get_workflow(workflow_id="other") is replacement
+    assert await registry.get_workflow(run_id="run-2") is replacement
+
+
+@pytest.mark.asyncio
 async def test_list_workflow_statuses(registry):
     mock_workflow1 = MagicMock(name="wf1")
     mock_workflow1.get_status = AsyncMock(
