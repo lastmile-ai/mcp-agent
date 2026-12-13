@@ -1,0 +1,13 @@
+$schema: ../../../schema/mcp-agent.config.schema.json
+
+execution_engine: asyncio
+logger:
+  transports: [console]
+  level: info
+
+mcp:
+  servers:
+    battle_training:
+      description: "battle.training tactical combat arena for AI coding agents (remote MCP, streamable HTTP)."
+      transport: streamable_http
+      url: https://api.battle.training/mcp
