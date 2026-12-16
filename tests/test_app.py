@@ -690,39 +690,46 @@ class TestMCPApp:
             basic_app._initialized = False
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("engine", ["asyncio", "temporal"])
     async def test_workflow_run_preserves_application_error(
-        self, basic_app, mock_context
+        self, basic_app, mock_context, engine, monkeypatch
     ):
         """Explicit ApplicationError attributes are preserved (issue #503)."""
+        from mcp_agent.executor.decorator_registry import default_workflow_run
         from mcp_agent.executor.errors import WorkflowApplicationError
         from mcp_agent.executor.workflow import Workflow, WorkflowResult
 
         basic_app._context = mock_context
         basic_app._initialized = True
-        basic_app._config.execution_engine = "asyncio"
-        mock_context.config.execution_engine = "asyncio"
-        mock_context.decorator_registry.get_workflow_run_decorator.return_value = None
+        basic_app._config.execution_engine = engine
+        mock_context.config.execution_engine = engine
+        monkeypatch.setattr(
+            basic_app._decorator_registry,
+            "get_workflow_run_decorator",
+            lambda name: default_workflow_run if name == "temporal" else None,
+        )
+        original = WorkflowApplicationError(
+            "explicit", type="SignalTimeout", non_retryable=True
+        )
 
         try:
 
             class FailingWorkflow(Workflow[str]):
                 @basic_app.workflow_run
                 async def run(self) -> WorkflowResult[str]:
-                    raise WorkflowApplicationError(
-                        "explicit", type="SignalTimeout", non_retryable=True
-                    )
+                    raise original
 
             wf = FailingWorkflow(name="FailingWorkflow", context=mock_context)
 
             with pytest.raises(WorkflowApplicationError) as excinfo:
                 await wf.run()
 
+            assert excinfo.value is original
             assert excinfo.value.type == "SignalTimeout"
             assert excinfo.value.non_retryable is True
         finally:
             basic_app._context = None
             basic_app._initialized = False
-
 
     #
     # Task Registration Tests
