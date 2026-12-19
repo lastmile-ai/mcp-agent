@@ -642,6 +642,8 @@ class TestTokenCounter:
             "partial_class_call",
             "partial_bound_call",
             "partial_partial_call",
+            "async_partial_override",
+            "async_bound_override",
             "guarded_metadata",
             "partial_slot",
             "static_slot",
@@ -688,6 +690,9 @@ class TestTokenCounter:
 
         class PartialPartial(partial):
             __call__ = partial(Relay().forward)
+
+        class AsyncPartialOverride(partial):
+            __call__ = partial(AsyncObserver())
 
         class ForwardingPartial(partial):
             def __call__(self, *args, **kwargs):
@@ -736,6 +741,12 @@ class TestTokenCounter:
         class BoundObserver:
             __call__ = staticmethod(Registry.handler)
 
+        class AsyncBoundOverride(partial):
+            __call__ = Registry.handler
+
+        def unused(node, usage):
+            raise AssertionError("the override replaces the partial target")
+
         class CallDescriptor:
             def __get__(self, instance, owner):
                 bindings.append(threading.get_ident())
@@ -766,6 +777,8 @@ class TestTokenCounter:
             "partial_class_call": ClassPartial(AsyncObserver()),
             "partial_bound_call": BoundPartial(AsyncObserver()),
             "partial_partial_call": PartialPartial(AsyncObserver()),
+            "async_partial_override": AsyncPartialOverride(unused),
+            "async_bound_override": AsyncBoundOverride(unused),
             "guarded_metadata": staticmethod(GuardedObserver()),
             "static_forwarding": staticmethod(
                 ForwardingPartial(AsyncObserver().__call__)

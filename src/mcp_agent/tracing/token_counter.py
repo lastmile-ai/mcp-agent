@@ -475,6 +475,7 @@ def _watch_callback_kind(
 ) -> Literal["async", "sync", "descriptor", "forwarded"]:
     """Follow implicit calls without binding a user-defined descriptor."""
     seen = set()
+    partial_targets = []
     sync_override = False
     while id(callback) not in seen:
         seen.add(id(callback))
@@ -487,25 +488,23 @@ def _watch_callback_kind(
         ):
             return "forwarded" if sync_override else "async"
         if inspect.isfunction(callback):
-            return "sync"
+            if not partial_targets:
+                return "sync"
+            # The override itself is synchronous. Only its forwarded result
+            # may require awaiting, so keep the invocation on the worker.
+            sync_override = True
+            callback = partial_targets.pop()
+            continue
+
         call = inspect.getattr_static(type(callback), "__call__", None)
-        override = (
-            call.__func__ if isinstance(call, (staticmethod, classmethod)) else call
-        )
-        if isinstance(callback, functools.partial) and (
-            call is functools.partial.__call__
-            or (
-                isinstance(
-                    override, (types.FunctionType, types.MethodType, functools.partial)
-                )
-                and not _is_watch_coroutine(override)
-            )
-        ):
-            # Invoke synchronous overrides in the worker. Follow their target
-            # only to decide whether a returned coroutine needs delivery.
-            sync_override |= call is not functools.partial.__call__
-            callback = functools.partial.func.__get__(callback)
-        elif isinstance(callback, staticmethod) and call is staticmethod.__call__:
+        if isinstance(callback, functools.partial):
+            if call is functools.partial.__call__:
+                callback = functools.partial.func.__get__(callback)
+                continue
+            # Inspect the actual override before its possibly unused target.
+            partial_targets.append(functools.partial.func.__get__(callback))
+
+        if isinstance(callback, staticmethod) and call is staticmethod.__call__:
             callback = callback.__func__
         elif (
             isinstance(call, classmethod)
