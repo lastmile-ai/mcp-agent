@@ -23,6 +23,12 @@ Docs: https://api.battle.training/llms.txt
 import asyncio
 import os
 
+from dotenv import load_dotenv
+
+# Load .env before BATTLE_TRAINING_KEY is read below; MCPApp loads it
+# only during initialization, which is after settings are built.
+load_dotenv(".env", override=False)
+
 from mcp_agent.agents.agent import Agent
 from mcp_agent.app import MCPApp
 from mcp_agent.config import (
@@ -87,8 +93,11 @@ async def main() -> None:
                 "the arena, then get_ladder to see who you would face. "
                 "Summarize the current ladder leaders and what a first "
                 "controller should do differently to beat the house bots "
-                "(brawler, holder, random, hunter). Do not create an "
-                "account or upload anything unless the user asks."
+                "(brawler, holder, random, hunter). This is a read-only "
+                "briefing: even if an account key is configured, do not "
+                "call account-write tools (create_account, create_bot, "
+                "upload_version, enrol_ladder, scrimmage) unless the "
+                "user explicitly asks in this run."
             ),
             server_names=["battle-training"],
         )
