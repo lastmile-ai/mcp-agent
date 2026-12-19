@@ -7,6 +7,7 @@ import asyncio
 import contextvars
 import functools
 import inspect
+import sys
 import types
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Callable, Set, Union, Tuple, Awaitable
@@ -485,6 +486,15 @@ def _watch_callback_kind(callback: Callable) -> Literal["async", "sync", "descri
             callback = callback.func
         elif isinstance(callback, staticmethod) and call is staticmethod.__call__:
             callback = callback.__func__
+        elif (
+            isinstance(call, classmethod)
+            and sys.version_info < (3, 13)
+            and not inspect.isfunction(call.__func__)
+            and inspect.getattr_static(type(call.__func__), "__get__", None) is not None
+        ):
+            # Older classmethod implementations delegate to the wrapped
+            # descriptor, which can select a different callable at runtime.
+            return "descriptor"
         elif isinstance(call, (staticmethod, classmethod, types.MethodType)):
             callback = call.__func__
         elif inspect.isfunction(call) or (
@@ -1976,17 +1986,27 @@ class TokenCounter:
             return
         if not inspect.isawaitable(result):
             return
-        # Keep the dynamic descriptor fallback without consuming return
-        # values from ordinary sync functions, partials or callable objects.
-        if _watch_callback_kind(callback) != "descriptor":
+        # A synchronous partial override can still forward the wrapped
+        # coroutine. Ordinary synchronous return values remain ignored.
+        forwarded = (
+            isinstance(callback, functools.partial)
+            and asyncio.iscoroutinefunction(callback.func)
+            and inspect.iscoroutine(result)
+        )
+        if not forwarded and _watch_callback_kind(callback) != "descriptor":
             return
         try:
             if loop is not None and not loop.is_closed():
-                asyncio.run_coroutine_threadsafe(
-                    self._drain_callback_awaitable(result), loop
-                )
-            else:
-                asyncio.run(self._drain_callback_awaitable(result))
+                drain = self._drain_callback_awaitable(result)
+                try:
+                    asyncio.run_coroutine_threadsafe(drain, loop)
+                    return
+                except RuntimeError:
+                    drain.close()
+                    if not loop.is_closed():
+                        raise
+            # The loop may have closed between the check and submission.
+            asyncio.run(self._drain_callback_awaitable(result))
         except Exception:
             logger.exception("Async watch callback error")
 
