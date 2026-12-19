@@ -1956,9 +1956,15 @@ class TokenCounter:
             return
         if not inspect.isawaitable(result):
             return
-        # A callback classified as sync can still return an awaitable when its
-        # class-level __call__ declaration is not statically recognizable; the
-        # returned awaitable must be awaited instead of dropped.
+        # Keep the dynamic descriptor fallback without consuming return
+        # values from ordinary sync functions, partials or callable objects.
+        call = inspect.getattr_static(type(callback), "__call__", None)
+        if isinstance(call, (staticmethod, classmethod, functools.partial)):
+            return
+        if not (inspect.ismethoddescriptor(call) or inspect.isdatadescriptor(call)):
+            return
+        if inspect.isroutine(callback) or isinstance(callback, functools.partial):
+            return
         try:
             if loop is not None and not loop.is_closed():
                 asyncio.run_coroutine_threadsafe(

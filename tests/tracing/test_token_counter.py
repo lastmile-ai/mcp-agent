@@ -745,6 +745,70 @@ class TestTokenCounter:
             await token_counter.unwatch(watch_id)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", ["function", "partial", "object"])
+    async def test_watch_sync_callback_ignores_awaitable_return(
+        self, token_counter, kind
+    ):
+        from functools import partial
+
+        await token_counter.push("watch-example", "app")
+        watched_node = token_counter._current
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        calls = []
+        awaited = []
+        submitted = []
+
+        class ObservableAwaitable:
+            def __await__(self):
+                awaited.append(True)
+                return iter(())
+
+        def callback(node, usage):
+            calls.append(
+                (
+                    node,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.total_tokens,
+                    threading.get_ident(),
+                )
+            )
+            return ObservableAwaitable()
+
+        class Observer:
+            def __call__(self, node, usage):
+                return callback(node, usage)
+
+        observer = {
+            "function": callback,
+            "partial": partial(callback),
+            "object": Observer(),
+        }[kind]
+        original_run_in_executor = loop.run_in_executor
+
+        def track_submission(executor, func, *args):
+            future = original_run_in_executor(executor, func, *args)
+            submitted.append(future)
+            return future
+
+        watch_id = await token_counter.watch(callback=observer, node=watched_node)
+        try:
+            with patch.object(loop, "run_in_executor", side_effect=track_submission):
+                await token_counter.record_usage(2, 3)
+            assert len(submitted) == 1
+            await asyncio.wait_for(submitted[0], timeout=2)
+            # The worker has returned; any drain it submitted can run now.
+            await asyncio.sleep(0)
+            assert len(calls) == 1
+            assert calls[0][0] is watched_node
+            assert calls[0][1:4] == (2, 3, 5)
+            assert calls[0][4] != loop_thread
+            assert awaited == []
+        finally:
+            await token_counter.unwatch(watch_id)
+
+    @pytest.mark.asyncio
     async def test_watch_specific_node(self, token_counter):
         """Test watching a specific node"""
         await token_counter.push("app", "app")
