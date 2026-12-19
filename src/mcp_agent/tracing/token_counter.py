@@ -461,17 +461,19 @@ class NodeUsageDetail:
     """Usage summary for each direct child node"""
 
 
-def _watch_callback_kind(callback: Callable) -> Literal["async", "sync", "descriptor"]:
+def _watch_callback_kind(
+    callback: Callable,
+) -> Literal["async", "sync", "descriptor", "forwarded"]:
     """Follow implicit calls without binding a user-defined descriptor."""
     seen = set()
+    sync_override = False
     while id(callback) not in seen:
         seen.add(id(callback))
-        # iscoroutinefunction unwraps even partial subclasses that override
-        # __call__. Only follow partials with the standard forwarding slot.
+        # iscoroutinefunction unwraps partials without checking their overrides.
         if not isinstance(callback, functools.partial) and asyncio.iscoroutinefunction(
             callback
         ):
-            return "async"
+            return "forwarded" if sync_override else "async"
         if inspect.isfunction(callback):
             return "sync"
         if inspect.ismethod(callback):
@@ -479,10 +481,13 @@ def _watch_callback_kind(callback: Callable) -> Literal["async", "sync", "descri
             continue
 
         call = inspect.getattr_static(type(callback), "__call__", None)
-        if (
-            isinstance(callback, functools.partial)
-            and call is functools.partial.__call__
+        if isinstance(callback, functools.partial) and (
+            call is functools.partial.__call__
+            or (inspect.isfunction(call) and not asyncio.iscoroutinefunction(call))
         ):
+            # Invoke synchronous overrides in the worker. Follow their target
+            # only to decide whether a returned coroutine needs delivery.
+            sync_override |= call is not functools.partial.__call__
             callback = callback.func
         elif isinstance(callback, staticmethod) and call is staticmethod.__call__:
             callback = callback.__func__
@@ -1986,14 +1991,10 @@ class TokenCounter:
             return
         if not inspect.isawaitable(result):
             return
-        # A synchronous partial override can still forward the wrapped
-        # coroutine. Ordinary synchronous return values remain ignored.
-        forwarded = (
-            isinstance(callback, functools.partial)
-            and asyncio.iscoroutinefunction(callback.func)
-            and inspect.iscoroutine(result)
-        )
-        if not forwarded and _watch_callback_kind(callback) != "descriptor":
+        kind = _watch_callback_kind(callback)
+        if kind != "descriptor" and not (
+            kind == "forwarded" and inspect.iscoroutine(result)
+        ):
             return
         try:
             if loop is not None and not loop.is_closed():
