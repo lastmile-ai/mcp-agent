@@ -478,7 +478,8 @@ def _callable_declares_async_call(callback: Callable) -> bool:
     builtin wrappers (staticmethod/classmethod/functools.partial) are unwrapped
     to the declared function they forward to.
     """
-    call = _watch_call_descriptor(callback)
+    slot = _watch_call_descriptor(callback)
+    call = slot
     while True:
         if isinstance(call, (staticmethod, classmethod)):
             call = call.__func__
@@ -488,6 +489,10 @@ def _callable_declares_async_call(callback: Callable) -> bool:
             call = call.__func__
         else:
             break
+    # Wrappers can forward to an observer instance. Inspect only the
+    # wrapped target because a raw descriptor may bind differently.
+    if call is not slot and not inspect.isfunction(call):
+        call = _watch_call_descriptor(call)
     return inspect.isfunction(call) and asyncio.iscoroutinefunction(call)
 
 

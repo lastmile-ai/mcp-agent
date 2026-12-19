@@ -632,6 +632,8 @@ class TestTokenCounter:
             "classmethod",
             "partial",
             "partial_instance",
+            "partial_slot",
+            "static_slot",
             "descriptor",
             "self_descriptor",
             "partial_descriptor",
@@ -664,6 +666,12 @@ class TestTokenCounter:
         class PartialObserver:
             __call__ = partial(AsyncObserver().__call__)
 
+        class PartialSlot:
+            __call__ = partial(AsyncObserver())
+
+        class StaticSlot:
+            __call__ = staticmethod(AsyncObserver())
+
         class CallDescriptor:
             def __get__(self, instance, owner):
                 bindings.append(threading.get_ident())
@@ -684,6 +692,8 @@ class TestTokenCounter:
             "classmethod": ClassObserver(),
             "partial": PartialObserver(),
             "partial_instance": partial(AsyncObserver()),
+            "partial_slot": PartialSlot(),
+            "static_slot": StaticSlot(),
             "descriptor": DescriptorObserver(),
             "self_descriptor": SelfDescriptor(),
             "partial_descriptor": partial(DescriptorObserver()),
