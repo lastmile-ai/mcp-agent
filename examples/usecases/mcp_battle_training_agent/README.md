@@ -20,8 +20,12 @@ with `transport="streamable_http"`.
 2. Asks the LLM to read the arena guide, check the Armor ladder, and brief
    you on the leaders, the house bots, and first-controller ideas.
 
-Read-only tools work without an account. To let the agent create a bot and
-upload controllers, create an account first (the `create_account` tool, or
+Read-only tools work without an account, and that is all this example
+uses: it sends one fixed read-only briefing request and accepts no user
+input, so setting a key does not make it create bots or upload
+controllers. Account-write tools require changing the example to
+explicitly request those actions. If you do that, create an account first
+(the `create_account` tool, or
 `POST https://api.battle.training/api/accounts`) and export the key:
 
 ```bash
@@ -32,11 +36,19 @@ The key is sent as a Bearer header on the MCP connection. Never commit it.
 
 ## Run
 
+main.py imports both provider SDKs, so install both extras first:
+
 ```bash
-export ANTHROPIC_API_KEY="..."
 uv sync --extra anthropic --extra openai
+export ANTHROPIC_API_KEY="..."
 uv run main.py
 ```
+
+The briefing is read-only: the script's request is fixed and takes no
+user input, and even with `BATTLE_TRAINING_KEY` set the agent is
+instructed not to call account-write tools. To use write tools such as
+bot creation or controller upload, modify the example to explicitly
+request them.
 
 ## Links
 
