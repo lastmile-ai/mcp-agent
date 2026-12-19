@@ -640,6 +640,9 @@ class TestTokenCounter:
             "static_forwarding",
             "partial_static_call",
             "partial_class_call",
+            "partial_bound_call",
+            "partial_partial_call",
+            "guarded_metadata",
             "partial_slot",
             "static_slot",
             "static_instance",
@@ -669,6 +672,22 @@ class TestTokenCounter:
 
         class InheritedObserver(AsyncObserver):
             pass
+
+        class GuardedObserver(AsyncObserver):
+            def __getattribute__(self, name):
+                if name == "__code__":
+                    raise RuntimeError("no function metadata")
+                return super().__getattribute__(name)
+
+        class Relay:
+            def forward(self, node, usage):
+                return AsyncObserver()(node, usage)
+
+        class BoundPartial(partial):
+            __call__ = Relay().forward
+
+        class PartialPartial(partial):
+            __call__ = partial(Relay().forward)
 
         class ForwardingPartial(partial):
             def __call__(self, *args, **kwargs):
@@ -745,6 +764,9 @@ class TestTokenCounter:
             "forwarding_instance": ForwardingPartial(AsyncObserver()),
             "partial_static_call": StaticPartial(AsyncObserver()),
             "partial_class_call": ClassPartial(AsyncObserver()),
+            "partial_bound_call": BoundPartial(AsyncObserver()),
+            "partial_partial_call": PartialPartial(AsyncObserver()),
+            "guarded_metadata": staticmethod(GuardedObserver()),
             "static_forwarding": staticmethod(
                 ForwardingPartial(AsyncObserver().__call__)
             ),

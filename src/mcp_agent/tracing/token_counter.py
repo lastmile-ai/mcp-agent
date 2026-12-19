@@ -461,6 +461,15 @@ class NodeUsageDetail:
     """Usage summary for each direct child node"""
 
 
+def _is_watch_coroutine(callback: Callable) -> bool:
+    try:
+        return asyncio.iscoroutinefunction(callback)
+    except Exception:
+        # Callable objects can reject function metadata probes. The static
+        # lookup below can still inspect the actual call slot.
+        return False
+
+
 def _watch_callback_kind(
     callback: Callable,
 ) -> Literal["async", "sync", "descriptor", "forwarded"]:
@@ -473,7 +482,7 @@ def _watch_callback_kind(
             callback = callback.__func__
             continue
         # iscoroutinefunction unwraps partials without checking their overrides.
-        if not isinstance(callback, functools.partial) and asyncio.iscoroutinefunction(
+        if not isinstance(callback, functools.partial) and _is_watch_coroutine(
             callback
         ):
             return "forwarded" if sync_override else "async"
@@ -486,8 +495,10 @@ def _watch_callback_kind(
         if isinstance(callback, functools.partial) and (
             call is functools.partial.__call__
             or (
-                inspect.isfunction(override)
-                and not asyncio.iscoroutinefunction(override)
+                isinstance(
+                    override, (types.FunctionType, types.MethodType, functools.partial)
+                )
+                and not _is_watch_coroutine(override)
             )
         ):
             # Invoke synchronous overrides in the worker. Follow their target
