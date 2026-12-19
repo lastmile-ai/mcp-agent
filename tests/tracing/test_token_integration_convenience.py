@@ -9,6 +9,7 @@ from mcp_agent.agents.agent import Agent
 from mcp_agent.executor.workflow import Workflow, WorkflowResult
 from mcp_agent.tracing.token_counter import TokenCounter
 from mcp_agent.workflows.llm.augmented_llm import AugmentedLLM, RequestParams
+from mcp_agent.workflows.llm.streaming_events import StreamEvent, StreamEventType
 
 
 @pytest.mark.asyncio
@@ -58,6 +59,11 @@ class _DummyLLM(AugmentedLLM[str, str]):
 
     async def generate(self, message, request_params: RequestParams | None = None):
         return ["ok"]
+
+    async def generate_stream(
+        self, message, request_params: RequestParams | None = None
+    ):
+        yield StreamEvent(type=StreamEventType.TEXT_DELTA, content="ok")
 
     async def generate_str(
         self, message, request_params: RequestParams | None = None

@@ -5,6 +5,10 @@ Provides hierarchical tracking of token usage across agents and subagents.
 
 import asyncio
 import contextvars
+import functools
+import inspect
+import sys
+import types
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Callable, Set, Union, Tuple, Awaitable
 from datetime import datetime
@@ -13,7 +17,7 @@ import uuid
 import time
 from concurrent.futures import ThreadPoolExecutor
 import atexit
-from typing import AsyncContextManager
+from typing import AsyncContextManager, Literal
 
 from mcp_agent.workflows.llm.llm_selector import load_default_models, ModelInfo
 from mcp_agent.logging.logger import get_logger
@@ -455,6 +459,83 @@ class NodeUsageDetail:
 
     child_usage: List[NodeSummary]
     """Usage summary for each direct child node"""
+
+
+def _is_watch_coroutine(callback: Callable) -> bool:
+    try:
+        return asyncio.iscoroutinefunction(callback)
+    except Exception:
+        # Callable objects can reject function metadata probes. The static
+        # lookup below can still inspect the actual call slot.
+        return False
+
+
+def _watch_callback_kind(
+    callback: Callable,
+) -> Literal["async", "sync", "descriptor", "forwarded"]:
+    """Follow implicit calls without binding a user-defined descriptor."""
+    path = {}
+    partial_targets = []
+    sync_override = False
+    while id(callback) not in path:
+        path[id(callback)] = None
+        if inspect.ismethod(callback):
+            callback = callback.__func__
+            continue
+        # iscoroutinefunction unwraps partials without checking their overrides.
+        if not isinstance(callback, functools.partial) and _is_watch_coroutine(
+            callback
+        ):
+            return "forwarded" if sync_override else "async"
+        if inspect.isfunction(callback):
+            if not partial_targets:
+                return "sync"
+            # The override itself is synchronous. Only its forwarded result
+            # may require awaiting, so keep the invocation on the worker.
+            sync_override = True
+            callback, depth = partial_targets.pop()
+            # An inner partial may reuse the same override. Forget the
+            # completed override path but keep its enclosing partials.
+            while len(path) > depth:
+                path.popitem()
+            continue
+
+        call = inspect.getattr_static(type(callback), "__call__", None)
+        if isinstance(callback, functools.partial):
+            if call is functools.partial.__call__:
+                callback = functools.partial.func.__get__(callback)
+                continue
+            # Inspect the actual override before its possibly unused target.
+            partial_targets.append(
+                (functools.partial.func.__get__(callback), len(path))
+            )
+
+        if isinstance(callback, staticmethod) and call is staticmethod.__call__:
+            callback = callback.__func__
+        elif (
+            isinstance(call, classmethod)
+            and sys.version_info < (3, 13)
+            and not inspect.isfunction(call.__func__)
+            and inspect.getattr_static(type(call.__func__), "__get__", None) is not None
+        ):
+            # Older classmethod implementations delegate to the wrapped
+            # descriptor, which can select a different callable at runtime.
+            return "descriptor"
+        elif isinstance(call, (staticmethod, classmethod, types.MethodType)):
+            callback = call.__func__
+        elif inspect.isfunction(call) or (
+            callable(call)
+            and inspect.getattr_static(type(call), "__get__", None) is None
+        ):
+            callback = call
+        elif not isinstance(call, types.WrapperDescriptorType) and (
+            inspect.ismethoddescriptor(call) or inspect.isdatadescriptor(call)
+        ):
+            return "descriptor"
+        else:
+            return "sync"
+    # A forwarding cycle cannot reveal a coroutine function.
+    return "sync"
 
 
 class TokenCounter:
@@ -1707,8 +1788,7 @@ class TokenCounter:
         async with self._lock:
             watch_id = str(uuid.uuid4())
 
-            # Detect if callback is async by checking if it's a coroutine function
-            is_async = asyncio.iscoroutinefunction(callback)
+            is_async = _watch_callback_kind(callback) == "async"
 
             config = WatchConfig(
                 watch_id=watch_id,
@@ -1881,10 +1961,12 @@ class TokenCounter:
                     # Run sync callback in executor to avoid blocking
                     loop.run_in_executor(
                         self._callback_executor,
+                        contextvars.copy_context().run,
                         self._execute_callback_safely,
                         config.callback,
                         node,
                         usage,
+                        loop,
                     )
             else:
                 # No event loop or closed loop
@@ -1918,15 +2000,45 @@ class TokenCounter:
 
     def _execute_callback_safely(
         self,
-        callback: Callable[[TokenNode, TokenUsage], None],
+        callback: Callable[[TokenNode, TokenUsage], Any],
         node: TokenNode,
         usage: TokenUsage,
+        loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         """Execute a sync watch callback safely in thread pool"""
         try:
-            callback(node, usage)
+            result = callback(node, usage)
         except Exception as e:
             logger.error(f"Watch callback error: {e}", exc_info=True)
+            return
+        if not inspect.isawaitable(result):
+            return
+        kind = _watch_callback_kind(callback)
+        if kind not in ("descriptor", "forwarded"):
+            return
+        try:
+            # Forwarded awaitables may depend on Futures owned by a paused
+            # loop. Only a closed loop can no longer process its queue.
+            if loop is not None and not loop.is_closed():
+                drain = self._drain_callback_awaitable(result)
+                try:
+                    asyncio.run_coroutine_threadsafe(drain, loop)
+                    return
+                except RuntimeError:
+                    drain.close()
+                    if not loop.is_closed():
+                        raise
+            # The loop may have closed between the check and submission.
+            asyncio.run(self._drain_callback_awaitable(result))
+        except Exception:
+            logger.exception("Async watch callback error")
+
+    async def _drain_callback_awaitable(self, awaitable: Awaitable) -> None:
+        """Await an awaitable returned by a callback invoked on another thread"""
+        try:
+            await awaitable
+        except Exception:
+            logger.exception("Async watch callback error")
 
     async def _execute_async_callback_safely(
         self,
