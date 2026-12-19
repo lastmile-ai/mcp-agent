@@ -5,6 +5,9 @@ Provides hierarchical tracking of token usage across agents and subagents.
 
 import asyncio
 import contextvars
+import functools
+import inspect
+import types
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Callable, Set, Union, Tuple, Awaitable
 from datetime import datetime
@@ -13,7 +16,7 @@ import uuid
 import time
 from concurrent.futures import ThreadPoolExecutor
 import atexit
-from typing import AsyncContextManager
+from typing import AsyncContextManager, Literal
 
 from mcp_agent.workflows.llm.llm_selector import load_default_models, ModelInfo
 from mcp_agent.logging.logger import get_logger
@@ -455,6 +458,48 @@ class NodeUsageDetail:
 
     child_usage: List[NodeSummary]
     """Usage summary for each direct child node"""
+
+
+def _watch_callback_kind(callback: Callable) -> Literal["async", "sync", "descriptor"]:
+    """Follow implicit calls without binding a user-defined descriptor."""
+    seen = set()
+    while id(callback) not in seen:
+        seen.add(id(callback))
+        # iscoroutinefunction unwraps even partial subclasses that override
+        # __call__. Only follow partials with the standard forwarding slot.
+        if not isinstance(callback, functools.partial) and asyncio.iscoroutinefunction(
+            callback
+        ):
+            return "async"
+        if inspect.isfunction(callback):
+            return "sync"
+        if inspect.ismethod(callback):
+            callback = callback.__func__
+            continue
+
+        call = inspect.getattr_static(type(callback), "__call__", None)
+        if (
+            isinstance(callback, functools.partial)
+            and call is functools.partial.__call__
+        ):
+            callback = callback.func
+        elif isinstance(callback, staticmethod) and call is staticmethod.__call__:
+            callback = callback.__func__
+        elif isinstance(call, (staticmethod, classmethod, types.MethodType)):
+            callback = call.__func__
+        elif inspect.isfunction(call) or (
+            callable(call)
+            and inspect.getattr_static(type(call), "__get__", None) is None
+        ):
+            callback = call
+        elif not isinstance(call, types.WrapperDescriptorType) and (
+            inspect.ismethoddescriptor(call) or inspect.isdatadescriptor(call)
+        ):
+            return "descriptor"
+        else:
+            return "sync"
+    # A forwarding cycle cannot reveal a coroutine function.
+    return "sync"
 
 
 class TokenCounter:
@@ -1707,8 +1752,7 @@ class TokenCounter:
         async with self._lock:
             watch_id = str(uuid.uuid4())
 
-            # Detect if callback is async by checking if it's a coroutine function
-            is_async = asyncio.iscoroutinefunction(callback)
+            is_async = _watch_callback_kind(callback) == "async"
 
             config = WatchConfig(
                 watch_id=watch_id,
@@ -1885,6 +1929,7 @@ class TokenCounter:
                         config.callback,
                         node,
                         usage,
+                        loop,
                     )
             else:
                 # No event loop or closed loop
@@ -1918,15 +1963,39 @@ class TokenCounter:
 
     def _execute_callback_safely(
         self,
-        callback: Callable[[TokenNode, TokenUsage], None],
+        callback: Callable[[TokenNode, TokenUsage], Any],
         node: TokenNode,
         usage: TokenUsage,
+        loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         """Execute a sync watch callback safely in thread pool"""
         try:
-            callback(node, usage)
+            result = callback(node, usage)
         except Exception as e:
             logger.error(f"Watch callback error: {e}", exc_info=True)
+            return
+        if not inspect.isawaitable(result):
+            return
+        # Keep the dynamic descriptor fallback without consuming return
+        # values from ordinary sync functions, partials or callable objects.
+        if _watch_callback_kind(callback) != "descriptor":
+            return
+        try:
+            if loop is not None and not loop.is_closed():
+                asyncio.run_coroutine_threadsafe(
+                    self._drain_callback_awaitable(result), loop
+                )
+            else:
+                asyncio.run(self._drain_callback_awaitable(result))
+        except Exception:
+            logger.exception("Async watch callback error")
+
+    async def _drain_callback_awaitable(self, awaitable: Awaitable) -> None:
+        """Await an awaitable returned by a callback invoked on another thread"""
+        try:
+            await awaitable
+        except Exception:
+            logger.exception("Async watch callback error")
 
     async def _execute_async_callback_safely(
         self,

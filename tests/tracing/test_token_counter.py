@@ -3,8 +3,10 @@
 import pytest
 import asyncio
 import time
+import threading
 from datetime import datetime
-from unittest.mock import patch, MagicMock
+from functools import partial
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from mcp_agent.tracing.token_counter import (
     TokenCounter,
@@ -618,6 +620,278 @@ class TestTokenCounter:
 
         # Clean up
         assert await token_counter.unwatch(watch_id) is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "callback_kind",
+        [
+            "direct",
+            "bound",
+            "inherited",
+            "staticmethod",
+            "classmethod",
+            "partial",
+            "partial_instance",
+            "partial_mock",
+            "partial_slot",
+            "static_slot",
+            "static_instance",
+            "static_bound",
+            "bound_observer",
+            "nested_slot",
+            "direct_slot",
+            "descriptor",
+            "self_descriptor",
+            "partial_descriptor",
+            "static_descriptor",
+            "nested_descriptor",
+        ],
+    )
+    async def test_watch_async_callable_object(self, token_counter, callback_kind):
+        await token_counter.push("watch-example", "app")
+
+        calls = []
+        bindings = []
+        called = asyncio.Event()
+        loop_thread = threading.get_ident()
+
+        class AsyncObserver:
+            async def __call__(self, node, usage):
+                calls.append((node.name, usage.total_tokens, threading.get_ident()))
+                called.set()
+
+        class InheritedObserver(AsyncObserver):
+            pass
+
+        class StaticObserver:
+            __call__ = staticmethod(AsyncObserver().__call__)
+
+        class ClassObserver:
+            @classmethod
+            async def __call__(cls, node, usage):
+                await AsyncObserver()(node, usage)
+
+        class PartialObserver:
+            __call__ = partial(AsyncObserver().__call__)
+
+        class PartialSlot:
+            __call__ = partial(AsyncObserver())
+
+        class StaticSlot:
+            __call__ = staticmethod(AsyncObserver())
+
+        class Forwarder:
+            __call__ = staticmethod(StaticSlot())
+
+        class DirectSlot:
+            __call__ = AsyncObserver()
+
+        class ClassHandler:
+            async def __call__(self, cls, node, usage):
+                await AsyncObserver()(node, usage)
+
+        class Registry:
+            handler = classmethod(ClassHandler())
+
+        class BoundObserver:
+            __call__ = staticmethod(Registry.handler)
+
+        class CallDescriptor:
+            def __get__(self, instance, owner):
+                bindings.append(threading.get_ident())
+                return AsyncObserver().__call__
+
+        class DescriptorObserver:
+            __call__ = CallDescriptor()
+
+        class ForwardedDescriptor:
+            __call__ = staticmethod(DescriptorObserver())
+
+        class SelfDescriptor(DescriptorObserver):
+            def __get__(self, instance, owner):
+                return self
+
+        observers = {
+            "direct": AsyncObserver(),
+            "bound": AsyncObserver().__call__,
+            "inherited": InheritedObserver(),
+            "staticmethod": StaticObserver(),
+            "classmethod": ClassObserver(),
+            "partial": PartialObserver(),
+            "partial_instance": partial(AsyncObserver()),
+            "partial_mock": partial(AsyncMock(side_effect=AsyncObserver().__call__)),
+            "partial_slot": PartialSlot(),
+            "static_slot": StaticSlot(),
+            "static_instance": staticmethod(AsyncObserver()),
+            "static_bound": staticmethod(AsyncObserver().__call__),
+            "bound_observer": BoundObserver(),
+            "nested_slot": Forwarder(),
+            "direct_slot": DirectSlot(),
+            "descriptor": DescriptorObserver(),
+            "self_descriptor": SelfDescriptor(),
+            "partial_descriptor": partial(DescriptorObserver()),
+            "static_descriptor": staticmethod(DescriptorObserver()),
+            "nested_descriptor": ForwardedDescriptor(),
+        }
+        watch_id = await token_counter.watch(
+            callback=observers[callback_kind], node_name="watch-example"
+        )
+        try:
+            assert bindings == []
+            await token_counter.record_usage(2, 3)
+            await asyncio.wait_for(called.wait(), timeout=2)
+            assert calls == [("watch-example", 5, loop_thread)]
+            if callback_kind.endswith("descriptor"):
+                assert len(bindings) == 1
+                assert bindings[0] != loop_thread
+        finally:
+            await token_counter.unwatch(watch_id)
+
+    @pytest.mark.asyncio
+    async def test_watch_registration_stops_at_forwarding_cycle(self, token_counter):
+        class Observer:
+            pass
+
+        observer = Observer()
+        Observer.__call__ = staticmethod(observer)
+        watch_id = await token_counter.watch(callback=observer, node_name="unused")
+        assert await token_counter.unwatch(watch_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "callback_kind",
+        ["direct", "bound", "shadowed", "guarded", "descriptor", "partial_override"],
+    )
+    async def test_watch_sync_callable_uses_executor(
+        self, token_counter, callback_kind
+    ):
+        await token_counter.push("watch-example", "app")
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        called = asyncio.Event()
+        calls = []
+        bindings = []
+
+        def callback(node, usage):
+            calls.append((node.name, usage.total_tokens, threading.get_ident()))
+            loop.call_soon_threadsafe(called.set)
+
+        class SyncObserver:
+            def __call__(self, node, usage):
+                callback(node, usage)
+
+        class GuardedObserver(SyncObserver):
+            def __getattribute__(self, name):
+                if name == "__call__":
+                    raise AssertionError("explicit __call__ lookup")
+                return super().__getattribute__(name)
+
+        class CallDescriptor:
+            def __get__(self, instance, owner):
+                bindings.append(threading.get_ident())
+                return callback
+
+        class DescriptorObserver:
+            __call__ = CallDescriptor()
+
+        async def async_callback(node, usage):
+            raise AssertionError("instance attribute must not be invoked")
+
+        class SyncPartial(partial):
+            def __call__(self, node, usage):
+                callback(node, usage)
+
+        observer = SyncObserver()
+        if callback_kind == "shadowed":
+            observer.__call__ = async_callback
+        elif callback_kind == "guarded":
+            observer = GuardedObserver()
+        elif callback_kind == "descriptor":
+            observer = DescriptorObserver()
+        elif callback_kind == "partial_override":
+            observer = SyncPartial(async_callback)
+        callback_to_watch = observer.__call__ if callback_kind == "bound" else observer
+        watch_id = await token_counter.watch(
+            callback=callback_to_watch, node_name="watch-example"
+        )
+        try:
+            assert bindings == []
+            await token_counter.record_usage(2, 3)
+            await asyncio.wait_for(called.wait(), timeout=2)
+            assert len(calls) == 1
+            assert calls[0][:2] == ("watch-example", 5)
+            assert calls[0][2] != loop_thread
+            if callback_kind == "descriptor":
+                assert bindings == [calls[0][2]]
+        finally:
+            await token_counter.unwatch(watch_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kind", ["function", "partial", "object", "partial_object"]
+    )
+    async def test_watch_sync_callback_ignores_awaitable_return(
+        self, token_counter, kind
+    ):
+        from functools import partial
+
+        await token_counter.push("watch-example", "app")
+        watched_node = token_counter._current
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        calls = []
+        awaited = []
+        submitted = []
+
+        class ObservableAwaitable:
+            def __await__(self):
+                awaited.append(True)
+                return iter(())
+
+        def callback(node, usage):
+            calls.append(
+                (
+                    node,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.total_tokens,
+                    threading.get_ident(),
+                )
+            )
+            return ObservableAwaitable()
+
+        class Observer:
+            def __call__(self, node, usage):
+                return callback(node, usage)
+
+        observer = {
+            "function": callback,
+            "partial": partial(callback),
+            "object": Observer(),
+            "partial_object": partial(Observer()),
+        }[kind]
+        original_run_in_executor = loop.run_in_executor
+
+        def track_submission(executor, func, *args):
+            future = original_run_in_executor(executor, func, *args)
+            submitted.append(future)
+            return future
+
+        watch_id = await token_counter.watch(callback=observer, node=watched_node)
+        try:
+            with patch.object(loop, "run_in_executor", side_effect=track_submission):
+                await token_counter.record_usage(2, 3)
+            assert len(submitted) == 1
+            await asyncio.wait_for(submitted[0], timeout=2)
+            # The worker has returned; any drain it submitted can run now.
+            await asyncio.sleep(0)
+            assert len(calls) == 1
+            assert calls[0][0] is watched_node
+            assert calls[0][1:4] == (2, 3, 5)
+            assert calls[0][4] != loop_thread
+            assert awaited == []
+        finally:
+            await token_counter.unwatch(watch_id)
 
     @pytest.mark.asyncio
     async def test_watch_specific_node(self, token_counter):
