@@ -637,6 +637,8 @@ class TestTokenCounter:
             "forwarding_partial",
             "forwarding_instance",
             "static_forwarding",
+            "partial_static_call",
+            "partial_class_call",
             "partial_slot",
             "static_slot",
             "static_instance",
@@ -670,6 +672,16 @@ class TestTokenCounter:
         class ForwardingPartial(partial):
             def __call__(self, *args, **kwargs):
                 return super().__call__(*args, **kwargs)
+
+        class StaticPartial(partial):
+            @staticmethod
+            def __call__(node, usage):
+                return AsyncObserver()(node, usage)
+
+        class ClassPartial(partial):
+            @classmethod
+            def __call__(cls, node, usage):
+                return AsyncObserver()(node, usage)
 
         class StaticObserver:
             __call__ = staticmethod(AsyncObserver().__call__)
@@ -730,6 +742,8 @@ class TestTokenCounter:
             "partial_mock": partial(AsyncMock(side_effect=AsyncObserver().__call__)),
             "forwarding_partial": ForwardingPartial(AsyncObserver().__call__),
             "forwarding_instance": ForwardingPartial(AsyncObserver()),
+            "partial_static_call": StaticPartial(AsyncObserver()),
+            "partial_class_call": ClassPartial(AsyncObserver()),
             "static_forwarding": staticmethod(
                 ForwardingPartial(AsyncObserver().__call__)
             ),
@@ -761,7 +775,8 @@ class TestTokenCounter:
             await token_counter.unwatch(watch_id)
 
     @pytest.mark.asyncio
-    async def test_descriptor_watch_loop_closes_during_submission(self, token_counter):
+    @pytest.mark.parametrize("running", [False, True])
+    async def test_descriptor_watch_loop_shutdown(self, token_counter, running):
         calls = []
 
         class Descriptor:
@@ -779,11 +794,21 @@ class TestTokenCounter:
             submit = loop.call_soon_threadsafe
 
             def close_then_submit(*args):
+                is_running.return_value = False
                 loop.close()
                 return submit(*args)
 
-            with patch.object(loop, "call_soon_threadsafe", close_then_submit):
-                token_counter._execute_callback_safely(Observer(), node, usage, loop)
+            try:
+                with patch.object(
+                    loop, "is_running", return_value=running
+                ) as is_running:
+                    with patch.object(loop, "call_soon_threadsafe", close_then_submit):
+                        token_counter._execute_callback_safely(
+                            Observer(), node, usage, loop
+                        )
+                    assert loop.is_closed() == running
+            finally:
+                loop.close()
 
         node, usage = object(), object()
         await asyncio.to_thread(deliver)
@@ -809,6 +834,8 @@ class TestTokenCounter:
             "guarded",
             "descriptor",
             "partial_override",
+            "bound_partial",
+            "guarded_partial",
             pytest.param(
                 "class_descriptor",
                 marks=pytest.mark.skipif(
@@ -854,8 +881,17 @@ class TestTokenCounter:
             raise AssertionError("instance attribute must not be invoked")
 
         class SyncPartial(partial):
-            def __call__(self, node, usage):
-                callback(node, usage)
+            def __call__(self, *args):
+                callback(*args[-2:])
+
+        class GuardedPartial(SyncPartial):
+            def __getattribute__(self, name):
+                if name == "func":
+                    raise AssertionError("explicit func lookup")
+                return super().__getattribute__(name)
+
+        class Registry:
+            handler = classmethod(SyncPartial(async_callback))
 
         class Handler(CallDescriptor):
             async def __call__(self, cls, node, usage):
@@ -873,6 +909,10 @@ class TestTokenCounter:
             observer = DescriptorObserver()
         elif callback_kind == "partial_override":
             observer = SyncPartial(async_callback)
+        elif callback_kind == "bound_partial":
+            observer = staticmethod(Registry.handler)
+        elif callback_kind == "guarded_partial":
+            observer = GuardedPartial(async_callback)
         elif callback_kind == "class_descriptor":
             observer = ClassObserver()
         callback_to_watch = observer.__call__ if callback_kind == "bound" else observer

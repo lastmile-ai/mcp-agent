@@ -469,6 +469,9 @@ def _watch_callback_kind(
     sync_override = False
     while id(callback) not in seen:
         seen.add(id(callback))
+        if inspect.ismethod(callback):
+            callback = callback.__func__
+            continue
         # iscoroutinefunction unwraps partials without checking their overrides.
         if not isinstance(callback, functools.partial) and asyncio.iscoroutinefunction(
             callback
@@ -476,19 +479,21 @@ def _watch_callback_kind(
             return "forwarded" if sync_override else "async"
         if inspect.isfunction(callback):
             return "sync"
-        if inspect.ismethod(callback):
-            callback = callback.__func__
-            continue
-
         call = inspect.getattr_static(type(callback), "__call__", None)
+        override = (
+            call.__func__ if isinstance(call, (staticmethod, classmethod)) else call
+        )
         if isinstance(callback, functools.partial) and (
             call is functools.partial.__call__
-            or (inspect.isfunction(call) and not asyncio.iscoroutinefunction(call))
+            or (
+                inspect.isfunction(override)
+                and not asyncio.iscoroutinefunction(override)
+            )
         ):
             # Invoke synchronous overrides in the worker. Follow their target
             # only to decide whether a returned coroutine needs delivery.
             sync_override |= call is not functools.partial.__call__
-            callback = callback.func
+            callback = functools.partial.func.__get__(callback)
         elif isinstance(callback, staticmethod) and call is staticmethod.__call__:
             callback = callback.__func__
         elif (
@@ -1997,7 +2002,7 @@ class TokenCounter:
         ):
             return
         try:
-            if loop is not None and not loop.is_closed():
+            if loop is not None and loop.is_running():
                 drain = self._drain_callback_awaitable(result)
                 try:
                     asyncio.run_coroutine_threadsafe(drain, loop)
