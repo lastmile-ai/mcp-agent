@@ -636,6 +636,8 @@ class TestTokenCounter:
             "partial_instance",
             "partial_mock",
             "forwarding_partial",
+            "nested_forwarding_partial",
+            "nested_bound_partial",
             "forwarding_instance",
             "static_forwarding",
             "partial_static_call",
@@ -772,6 +774,10 @@ class TestTokenCounter:
             "partial_instance": partial(AsyncObserver()),
             "partial_mock": partial(AsyncMock(side_effect=AsyncObserver().__call__)),
             "forwarding_partial": ForwardingPartial(AsyncObserver().__call__),
+            "nested_forwarding_partial": ForwardingPartial(
+                ForwardingPartial(AsyncObserver().__call__)
+            ),
+            "nested_bound_partial": BoundPartial(BoundPartial(AsyncObserver())),
             "forwarding_instance": ForwardingPartial(AsyncObserver()),
             "partial_static_call": StaticPartial(AsyncObserver()),
             "partial_class_call": ClassPartial(AsyncObserver()),

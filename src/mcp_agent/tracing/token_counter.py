@@ -474,11 +474,11 @@ def _watch_callback_kind(
     callback: Callable,
 ) -> Literal["async", "sync", "descriptor", "forwarded"]:
     """Follow implicit calls without binding a user-defined descriptor."""
-    seen = set()
+    path = {}
     partial_targets = []
     sync_override = False
-    while id(callback) not in seen:
-        seen.add(id(callback))
+    while id(callback) not in path:
+        path[id(callback)] = None
         if inspect.ismethod(callback):
             callback = callback.__func__
             continue
@@ -493,7 +493,11 @@ def _watch_callback_kind(
             # The override itself is synchronous. Only its forwarded result
             # may require awaiting, so keep the invocation on the worker.
             sync_override = True
-            callback = partial_targets.pop()
+            callback, depth = partial_targets.pop()
+            # An inner partial may reuse the same override. Forget the
+            # completed override path but keep its enclosing partials.
+            while len(path) > depth:
+                path.popitem()
             continue
 
         call = inspect.getattr_static(type(callback), "__call__", None)
@@ -502,7 +506,9 @@ def _watch_callback_kind(
                 callback = functools.partial.func.__get__(callback)
                 continue
             # Inspect the actual override before its possibly unused target.
-            partial_targets.append(functools.partial.func.__get__(callback))
+            partial_targets.append(
+                (functools.partial.func.__get__(callback), len(path))
+            )
 
         if isinstance(callback, staticmethod) and call is staticmethod.__call__:
             callback = callback.__func__
