@@ -16,7 +16,7 @@ import uuid
 import time
 from concurrent.futures import ThreadPoolExecutor
 import atexit
-from typing import AsyncContextManager
+from typing import AsyncContextManager, Literal
 
 from mcp_agent.workflows.llm.llm_selector import load_default_models, ModelInfo
 from mcp_agent.logging.logger import get_logger
@@ -460,40 +460,46 @@ class NodeUsageDetail:
     """Usage summary for each direct child node"""
 
 
-def _watch_call_descriptor(callback: Callable) -> Any:
-    """Inspect the target of a partial without binding its call descriptor."""
-    call = inspect.getattr_static(type(callback), "__call__", None)
-    while (
-        isinstance(callback, functools.partial) and call is functools.partial.__call__
-    ):
-        callback = callback.func
+def _watch_callback_kind(callback: Callable) -> Literal["async", "sync", "descriptor"]:
+    """Follow implicit calls without binding a user-defined descriptor."""
+    seen = set()
+    while id(callback) not in seen:
+        seen.add(id(callback))
+        # iscoroutinefunction unwraps even partial subclasses that override
+        # __call__. Only follow partials with the standard forwarding slot.
+        if not isinstance(callback, functools.partial) and asyncio.iscoroutinefunction(
+            callback
+        ):
+            return "async"
+        if inspect.isfunction(callback):
+            return "sync"
+        if inspect.ismethod(callback):
+            callback = callback.__func__
+            continue
+
         call = inspect.getattr_static(type(callback), "__call__", None)
-    return call
-
-
-def _callable_declares_async_call(callback: Callable) -> bool:
-    """Return True when implicit ``callback(...)`` invocation enters a coroutine function.
-
-    Uses static type-level lookup so custom descriptors are never bound, while
-    builtin wrappers (staticmethod/classmethod/functools.partial) are unwrapped
-    to the declared function they forward to.
-    """
-    slot = _watch_call_descriptor(callback)
-    call = slot
-    while True:
-        if isinstance(call, (staticmethod, classmethod)):
-            call = call.__func__
-        elif isinstance(call, functools.partial):
-            call = call.func
-        elif inspect.ismethod(call):
-            call = call.__func__
+        if (
+            isinstance(callback, functools.partial)
+            and call is functools.partial.__call__
+        ):
+            callback = callback.func
+        elif isinstance(callback, staticmethod) and call is staticmethod.__call__:
+            callback = callback.__func__
+        elif isinstance(call, (staticmethod, classmethod, types.MethodType)):
+            callback = call.__func__
+        elif inspect.isfunction(call) or (
+            callable(call)
+            and inspect.getattr_static(type(call), "__get__", None) is None
+        ):
+            callback = call
+        elif not isinstance(call, types.WrapperDescriptorType) and (
+            inspect.ismethoddescriptor(call) or inspect.isdatadescriptor(call)
+        ):
+            return "descriptor"
         else:
-            break
-    # Wrappers can forward to an observer instance. Inspect only the
-    # wrapped target because a raw descriptor may bind differently.
-    if call is not slot and not inspect.isfunction(call):
-        call = _watch_call_descriptor(call)
-    return inspect.isfunction(call) and asyncio.iscoroutinefunction(call)
+            return "sync"
+    # A forwarding cycle cannot reveal a coroutine function.
+    return "sync"
 
 
 class TokenCounter:
@@ -1746,10 +1752,7 @@ class TokenCounter:
         async with self._lock:
             watch_id = str(uuid.uuid4())
 
-            is_async = asyncio.iscoroutinefunction(callback)
-            if not is_async and callable(callback):
-                # Implicit calls ignore instance attributes and explicit lookup hooks.
-                is_async = _callable_declares_async_call(callback)
+            is_async = _watch_callback_kind(callback) == "async"
 
             config = WatchConfig(
                 watch_id=watch_id,
@@ -1975,15 +1978,7 @@ class TokenCounter:
             return
         # Keep the dynamic descriptor fallback without consuming return
         # values from ordinary sync functions, partials or callable objects.
-        call = _watch_call_descriptor(callback)
-        # Exclude built-in call slots (e.g. functions and bound methods).
-        # The callback itself may implement __get__ and still be an observer.
-        if isinstance(
-            call,
-            (staticmethod, classmethod, functools.partial, types.WrapperDescriptorType),
-        ):
-            return
-        if not (inspect.ismethoddescriptor(call) or inspect.isdatadescriptor(call)):
+        if _watch_callback_kind(callback) != "descriptor":
             return
         try:
             if loop is not None and not loop.is_closed():

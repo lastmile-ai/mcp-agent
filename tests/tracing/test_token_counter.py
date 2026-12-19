@@ -6,7 +6,7 @@ import time
 import threading
 from datetime import datetime
 from functools import partial
-from unittest.mock import patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from mcp_agent.tracing.token_counter import (
     TokenCounter,
@@ -632,11 +632,19 @@ class TestTokenCounter:
             "classmethod",
             "partial",
             "partial_instance",
+            "partial_mock",
             "partial_slot",
             "static_slot",
+            "static_instance",
+            "static_bound",
+            "bound_observer",
+            "nested_slot",
+            "direct_slot",
             "descriptor",
             "self_descriptor",
             "partial_descriptor",
+            "static_descriptor",
+            "nested_descriptor",
         ],
     )
     async def test_watch_async_callable_object(self, token_counter, callback_kind):
@@ -672,6 +680,22 @@ class TestTokenCounter:
         class StaticSlot:
             __call__ = staticmethod(AsyncObserver())
 
+        class Forwarder:
+            __call__ = staticmethod(StaticSlot())
+
+        class DirectSlot:
+            __call__ = AsyncObserver()
+
+        class ClassHandler:
+            async def __call__(self, cls, node, usage):
+                await AsyncObserver()(node, usage)
+
+        class Registry:
+            handler = classmethod(ClassHandler())
+
+        class BoundObserver:
+            __call__ = staticmethod(Registry.handler)
+
         class CallDescriptor:
             def __get__(self, instance, owner):
                 bindings.append(threading.get_ident())
@@ -679,6 +703,9 @@ class TestTokenCounter:
 
         class DescriptorObserver:
             __call__ = CallDescriptor()
+
+        class ForwardedDescriptor:
+            __call__ = staticmethod(DescriptorObserver())
 
         class SelfDescriptor(DescriptorObserver):
             def __get__(self, instance, owner):
@@ -692,11 +719,19 @@ class TestTokenCounter:
             "classmethod": ClassObserver(),
             "partial": PartialObserver(),
             "partial_instance": partial(AsyncObserver()),
+            "partial_mock": partial(AsyncMock(side_effect=AsyncObserver().__call__)),
             "partial_slot": PartialSlot(),
             "static_slot": StaticSlot(),
+            "static_instance": staticmethod(AsyncObserver()),
+            "static_bound": staticmethod(AsyncObserver().__call__),
+            "bound_observer": BoundObserver(),
+            "nested_slot": Forwarder(),
+            "direct_slot": DirectSlot(),
             "descriptor": DescriptorObserver(),
             "self_descriptor": SelfDescriptor(),
             "partial_descriptor": partial(DescriptorObserver()),
+            "static_descriptor": staticmethod(DescriptorObserver()),
+            "nested_descriptor": ForwardedDescriptor(),
         }
         watch_id = await token_counter.watch(
             callback=observers[callback_kind], node_name="watch-example"
@@ -706,15 +741,26 @@ class TestTokenCounter:
             await token_counter.record_usage(2, 3)
             await asyncio.wait_for(called.wait(), timeout=2)
             assert calls == [("watch-example", 5, loop_thread)]
-            if callback_kind in {"descriptor", "self_descriptor", "partial_descriptor"}:
+            if callback_kind.endswith("descriptor"):
                 assert len(bindings) == 1
                 assert bindings[0] != loop_thread
         finally:
             await token_counter.unwatch(watch_id)
 
     @pytest.mark.asyncio
+    async def test_watch_registration_stops_at_forwarding_cycle(self, token_counter):
+        class Observer:
+            pass
+
+        observer = Observer()
+        Observer.__call__ = staticmethod(observer)
+        watch_id = await token_counter.watch(callback=observer, node_name="unused")
+        assert await token_counter.unwatch(watch_id)
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "callback_kind", ["direct", "bound", "shadowed", "guarded", "descriptor"]
+        "callback_kind",
+        ["direct", "bound", "shadowed", "guarded", "descriptor", "partial_override"],
     )
     async def test_watch_sync_callable_uses_executor(
         self, token_counter, callback_kind
@@ -751,6 +797,10 @@ class TestTokenCounter:
         async def async_callback(node, usage):
             raise AssertionError("instance attribute must not be invoked")
 
+        class SyncPartial(partial):
+            def __call__(self, node, usage):
+                callback(node, usage)
+
         observer = SyncObserver()
         if callback_kind == "shadowed":
             observer.__call__ = async_callback
@@ -758,6 +808,8 @@ class TestTokenCounter:
             observer = GuardedObserver()
         elif callback_kind == "descriptor":
             observer = DescriptorObserver()
+        elif callback_kind == "partial_override":
+            observer = SyncPartial(async_callback)
         callback_to_watch = observer.__call__ if callback_kind == "bound" else observer
         watch_id = await token_counter.watch(
             callback=callback_to_watch, node_name="watch-example"
