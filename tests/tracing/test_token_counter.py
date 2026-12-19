@@ -4,6 +4,7 @@ import pytest
 import asyncio
 import time
 import threading
+import contextvars
 import sys
 from datetime import datetime
 from functools import partial
@@ -775,8 +776,67 @@ class TestTokenCounter:
             await token_counter.unwatch(watch_id)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("running", [False, True])
-    async def test_descriptor_watch_loop_shutdown(self, token_counter, running):
+    @pytest.mark.parametrize("custom", [False, True])
+    async def test_forwarded_watch_preserves_context(self, token_counter, custom):
+        request = contextvars.ContextVar("request", default=None)
+        delivered = asyncio.get_running_loop().create_future()
+
+        async def observe(node, usage):
+            delivered.set_result((request.get(), usage.total_tokens))
+
+        class Notification:
+            def __await__(self):
+                return observe(self.node, self.usage).__await__()
+
+        class Forward(partial):
+            def __call__(self, node, usage):
+                if not custom:
+                    return super().__call__(node, usage)
+                result = Notification()
+                result.node, result.usage = node, usage
+                return result
+
+        await token_counter.push("watch-example", "app")
+        watch = await token_counter.watch(Forward(observe), node_name="watch-example")
+        token = request.set("current")
+        try:
+            await token_counter.record_usage(2, 3)
+            assert await asyncio.wait_for(delivered, timeout=2) == ("current", 5)
+        finally:
+            request.reset(token)
+            await token_counter.unwatch(watch)
+
+    @pytest.mark.asyncio
+    async def test_forwarded_watch_waits_for_paused_loop(self, token_counter):
+        def deliver():
+            loop = asyncio.new_event_loop()
+            ready = loop.create_future()
+            calls = []
+
+            async def observe(node, usage):
+                calls.append(await ready)
+
+            class Forward(partial):
+                def __call__(self, *args):
+                    return super().__call__(*args)
+
+            try:
+                token_counter._execute_callback_safely(
+                    Forward(observe), None, None, loop
+                )
+                loop.call_soon(ready.set_result, "ready")
+                loop.run_until_complete(asyncio.sleep(0))
+                assert calls == ["ready"]
+            finally:
+                loop.close()
+
+        await asyncio.to_thread(deliver)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("close_during_submit", [False, True])
+    async def test_descriptor_watch_loop_shutdown(
+        self, token_counter, close_during_submit
+    ):
         calls = []
 
         class Descriptor:
@@ -794,21 +854,14 @@ class TestTokenCounter:
             submit = loop.call_soon_threadsafe
 
             def close_then_submit(*args):
-                is_running.return_value = False
                 loop.close()
                 return submit(*args)
 
-            try:
-                with patch.object(
-                    loop, "is_running", return_value=running
-                ) as is_running:
-                    with patch.object(loop, "call_soon_threadsafe", close_then_submit):
-                        token_counter._execute_callback_safely(
-                            Observer(), node, usage, loop
-                        )
-                    assert loop.is_closed() == running
-            finally:
+            if not close_during_submit:
                 loop.close()
+            with patch.object(loop, "call_soon_threadsafe", close_then_submit):
+                token_counter._execute_callback_safely(Observer(), node, usage, loop)
+            assert loop.is_closed()
 
         node, usage = object(), object()
         await asyncio.to_thread(deliver)

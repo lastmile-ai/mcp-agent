@@ -1945,6 +1945,7 @@ class TokenCounter:
                     # Run sync callback in executor to avoid blocking
                     loop.run_in_executor(
                         self._callback_executor,
+                        contextvars.copy_context().run,
                         self._execute_callback_safely,
                         config.callback,
                         node,
@@ -1997,12 +1998,12 @@ class TokenCounter:
         if not inspect.isawaitable(result):
             return
         kind = _watch_callback_kind(callback)
-        if kind != "descriptor" and not (
-            kind == "forwarded" and inspect.iscoroutine(result)
-        ):
+        if kind not in ("descriptor", "forwarded"):
             return
         try:
-            if loop is not None and loop.is_running():
+            # Forwarded awaitables may depend on Futures owned by a paused
+            # loop. Only a closed loop can no longer process its queue.
+            if loop is not None and not loop.is_closed():
                 drain = self._drain_callback_awaitable(result)
                 try:
                     asyncio.run_coroutine_threadsafe(drain, loop)
