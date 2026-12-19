@@ -34,6 +34,7 @@ The key is sent as a Bearer header on the MCP connection. Never commit it.
 
 ```bash
 export ANTHROPIC_API_KEY="..."
+uv sync --extra anthropic --extra openai
 uv run main.py
 ```
 
