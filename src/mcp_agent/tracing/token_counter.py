@@ -7,6 +7,7 @@ import asyncio
 import contextvars
 import functools
 import inspect
+import types
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Callable, Set, Union, Tuple, Awaitable
 from datetime import datetime
@@ -459,6 +460,17 @@ class NodeUsageDetail:
     """Usage summary for each direct child node"""
 
 
+def _watch_call_descriptor(callback: Callable) -> Any:
+    """Inspect the target of a partial without binding its call descriptor."""
+    call = inspect.getattr_static(type(callback), "__call__", None)
+    while (
+        isinstance(callback, functools.partial) and call is functools.partial.__call__
+    ):
+        callback = callback.func
+        call = inspect.getattr_static(type(callback), "__call__", None)
+    return call
+
+
 def _callable_declares_async_call(callback: Callable) -> bool:
     """Return True when implicit ``callback(...)`` invocation enters a coroutine function.
 
@@ -466,7 +478,7 @@ def _callable_declares_async_call(callback: Callable) -> bool:
     builtin wrappers (staticmethod/classmethod/functools.partial) are unwrapped
     to the declared function they forward to.
     """
-    call = inspect.getattr_static(type(callback), "__call__", None)
+    call = _watch_call_descriptor(callback)
     while True:
         if isinstance(call, (staticmethod, classmethod)):
             call = call.__func__
@@ -1958,12 +1970,15 @@ class TokenCounter:
             return
         # Keep the dynamic descriptor fallback without consuming return
         # values from ordinary sync functions, partials or callable objects.
-        call = inspect.getattr_static(type(callback), "__call__", None)
-        if isinstance(call, (staticmethod, classmethod, functools.partial)):
+        call = _watch_call_descriptor(callback)
+        # Exclude built-in call slots (e.g. functions and bound methods).
+        # The callback itself may implement __get__ and still be an observer.
+        if isinstance(
+            call,
+            (staticmethod, classmethod, functools.partial, types.WrapperDescriptorType),
+        ):
             return
         if not (inspect.ismethoddescriptor(call) or inspect.isdatadescriptor(call)):
-            return
-        if inspect.isroutine(callback) or isinstance(callback, functools.partial):
             return
         try:
             if loop is not None and not loop.is_closed():

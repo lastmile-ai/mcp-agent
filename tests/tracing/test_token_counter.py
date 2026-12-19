@@ -624,7 +624,18 @@ class TestTokenCounter:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "callback_kind",
-        ["direct", "bound", "inherited", "staticmethod", "classmethod", "partial", "descriptor"],
+        [
+            "direct",
+            "bound",
+            "inherited",
+            "staticmethod",
+            "classmethod",
+            "partial",
+            "partial_instance",
+            "descriptor",
+            "self_descriptor",
+            "partial_descriptor",
+        ],
     )
     async def test_watch_async_callable_object(self, token_counter, callback_kind):
         await token_counter.push("watch-example", "app")
@@ -661,6 +672,10 @@ class TestTokenCounter:
         class DescriptorObserver:
             __call__ = CallDescriptor()
 
+        class SelfDescriptor(DescriptorObserver):
+            def __get__(self, instance, owner):
+                return self
+
         observers = {
             "direct": AsyncObserver(),
             "bound": AsyncObserver().__call__,
@@ -668,7 +683,10 @@ class TestTokenCounter:
             "staticmethod": StaticObserver(),
             "classmethod": ClassObserver(),
             "partial": PartialObserver(),
+            "partial_instance": partial(AsyncObserver()),
             "descriptor": DescriptorObserver(),
+            "self_descriptor": SelfDescriptor(),
+            "partial_descriptor": partial(DescriptorObserver()),
         }
         watch_id = await token_counter.watch(
             callback=observers[callback_kind], node_name="watch-example"
@@ -678,7 +696,7 @@ class TestTokenCounter:
             await token_counter.record_usage(2, 3)
             await asyncio.wait_for(called.wait(), timeout=2)
             assert calls == [("watch-example", 5, loop_thread)]
-            if callback_kind == "descriptor":
+            if callback_kind in {"descriptor", "self_descriptor", "partial_descriptor"}:
                 assert len(bindings) == 1
                 assert bindings[0] != loop_thread
         finally:
@@ -688,7 +706,9 @@ class TestTokenCounter:
     @pytest.mark.parametrize(
         "callback_kind", ["direct", "bound", "shadowed", "guarded", "descriptor"]
     )
-    async def test_watch_sync_callable_uses_executor(self, token_counter, callback_kind):
+    async def test_watch_sync_callable_uses_executor(
+        self, token_counter, callback_kind
+    ):
         await token_counter.push("watch-example", "app")
         loop = asyncio.get_running_loop()
         loop_thread = threading.get_ident()
@@ -745,7 +765,9 @@ class TestTokenCounter:
             await token_counter.unwatch(watch_id)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("kind", ["function", "partial", "object"])
+    @pytest.mark.parametrize(
+        "kind", ["function", "partial", "object", "partial_object"]
+    )
     async def test_watch_sync_callback_ignores_awaitable_return(
         self, token_counter, kind
     ):
@@ -784,6 +806,7 @@ class TestTokenCounter:
             "function": callback,
             "partial": partial(callback),
             "object": Observer(),
+            "partial_object": partial(Observer()),
         }[kind]
         original_run_in_executor = loop.run_in_executor
 
