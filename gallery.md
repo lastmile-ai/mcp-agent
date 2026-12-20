@@ -45,6 +45,7 @@ This gallery collects runnable projects from `/examples` that correspond to sect
 
 - **MCP clients** (`examples/mcp/`) — call external MCP servers, aggregate results, and reuse `gen_client`. Run `uv run main.py`. Docs: [MCP integration overview](https://docs.mcp-agent.com/mcp/overview).
 - **Model selector** (`examples/basic/mcp_model_selector/`) — customise provider/model choice dynamically. Run `uv run main.py`. Docs: [Augmented LLMs](https://docs.mcp-agent.com/concepts/augmented-llms#model-selection).
+- **Health Vietnam remote MCP** (`examples/usecases/mcp_health_vietnam/`) — connect to a zero-auth Streamable HTTP medical & WHO Asia-Pacific clinical calculator MCP server (`https://healthvietnam.com/mcp`). Run `uv run main.py --tools-only`.
 
 ## Spotlight demos
 

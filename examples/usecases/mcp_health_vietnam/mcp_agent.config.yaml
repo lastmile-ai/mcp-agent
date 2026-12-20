@@ -1,0 +1,18 @@
+$schema: ../../../schema/mcp-agent.config.schema.json
+
+execution_engine: asyncio
+logger:
+  transports: [console]
+  level: info
+
+mcp:
+  servers:
+    health_vietnam:
+      description: "Zero-auth remote medical knowledge base & WHO-APAC clinical calculators (CC BY 4.0)"
+      transport: streamable_http
+      url: https://healthvietnam.com/mcp
+      headers:
+        User-Agent: "mcp-agent-health-vietnam/1.0"
+
+openai:
+  default_model: "gpt-4o-mini"
