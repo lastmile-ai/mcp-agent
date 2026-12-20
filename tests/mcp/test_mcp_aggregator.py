@@ -567,6 +567,40 @@ async def test_mcp_aggregator_list_tools_and_prompts():
 
 
 @pytest.mark.asyncio
+async def test_list_resources_keeps_distinct_uris_with_the_same_name(
+    monkeypatch, dummy_context
+):
+    from mcp.types import Resource
+
+    aggregator = mcp_aggregator_mod.MCPAggregator(
+        server_names=["srv1"],
+        connection_persistence=False,
+        context=dummy_context,
+    )
+    first = Resource(uri="file:///app/config.json", name="config.json")
+    second = Resource(uri="file:///tests/config.json", name="config.json")
+    monkeypatch.setattr(
+        aggregator,
+        "_fetch_capabilities",
+        AsyncMock(return_value=("srv1", [], [], [first, second])),
+    )
+
+    scoped = await aggregator.list_resources(server_name="srv1")
+    combined = await aggregator.list_resources()
+
+    expected = [
+        ("srv1_config.json", str(first.uri)),
+        ("srv1_config.json", str(second.uri)),
+    ]
+    assert [
+        (resource.name, str(resource.uri)) for resource in scoped.resources
+    ] == expected
+    assert [
+        (resource.name, str(resource.uri)) for resource in combined.resources
+    ] == expected
+
+
+@pytest.mark.asyncio
 async def test_mcp_aggregator_get_capabilities(monkeypatch):
     # Persistent connection case
     aggregator = mcp_aggregator_mod.MCPAggregator(
