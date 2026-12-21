@@ -693,29 +693,23 @@ class MCPAggregator(ContextDependent):
 
             if server_name:
                 span.set_attribute("server_name", server_name)
+
+            async with self._resource_map_lock:
+                # Names are display labels. The per-server catalog preserves all URIs
+                # even when several resources share a name.
+                # Match lookup order regardless of which server finished loading first.
+                servers = (
+                    [server_name] if server_name else dict.fromkeys(self.server_names)
+                )
                 result = ListResourcesResult(
                     resources=[
-                        namespaced_resource.resource.model_copy(
-                            update={
-                                "name": namespaced_resource.namespaced_resource_name
-                            }
+                        entry.resource.model_copy(
+                            update={"name": entry.namespaced_resource_name}
                         )
-                        for namespaced_resource in self._server_to_resource_map.get(
-                            server_name, []
-                        )
+                        for server in servers
+                        for entry in self._server_to_resource_map.get(server, [])
                     ]
                 )
-
-            else:
-                async with self._resource_map_lock:
-                    result = ListResourcesResult(
-                        resources=[
-                            namespaced_resource.resource.model_copy(
-                                update={"name": namespaced_resource_name}
-                            )
-                            for namespaced_resource_name, namespaced_resource in self._namespaced_resource_map.items()
-                        ]
-                    )
 
             if self.context.tracing_enabled:
                 span.set_attribute("resource_count", len(result.resources))
