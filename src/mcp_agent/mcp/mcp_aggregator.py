@@ -697,18 +697,17 @@ class MCPAggregator(ContextDependent):
             async with self._resource_map_lock:
                 # Names are display labels. The per-server catalog preserves all URIs
                 # even when several resources share a name.
-                catalogs = (
-                    [self._server_to_resource_map.get(server_name, [])]
-                    if server_name
-                    else self._server_to_resource_map.values()
+                # Match lookup order regardless of which server finished loading first.
+                servers = (
+                    [server_name] if server_name else dict.fromkeys(self.server_names)
                 )
                 result = ListResourcesResult(
                     resources=[
                         entry.resource.model_copy(
                             update={"name": entry.namespaced_resource_name}
                         )
-                        for catalog in catalogs
-                        for entry in catalog
+                        for server in servers
+                        for entry in self._server_to_resource_map.get(server, [])
                     ]
                 )
 

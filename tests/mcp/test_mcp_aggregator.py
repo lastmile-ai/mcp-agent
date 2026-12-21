@@ -601,6 +601,32 @@ async def test_list_resources_keeps_distinct_uris_with_the_same_name(
 
 
 @pytest.mark.asyncio
+async def test_list_resources_follows_configured_server_order(
+    monkeypatch, dummy_context
+):
+    from mcp.types import Resource
+
+    aggregator = mcp_aggregator_mod.MCPAggregator(
+        server_names=["srv1", "srv2", "srv1"],
+        connection_persistence=False,
+        context=dummy_context,
+    )
+
+    async def fetch(server_name):
+        resource = Resource(uri=f"file:///{server_name}/config", name="config")
+        return server_name, [], [], [resource]
+
+    monkeypatch.setattr(aggregator, "_fetch_capabilities", fetch)
+    # Simulate concurrent discovery finishing in the opposite order.
+    await aggregator.load_server("srv2")
+    await aggregator.load_server("srv1")
+    aggregator.initialized = True
+
+    combined = await aggregator.list_resources()
+    assert [item.name for item in combined.resources] == ["srv1_config", "srv2_config"]
+
+
+@pytest.mark.asyncio
 async def test_mcp_aggregator_get_capabilities(monkeypatch):
     # Persistent connection case
     aggregator = mcp_aggregator_mod.MCPAggregator(
