@@ -100,7 +100,9 @@ def _validate_key(provider: str, key: str) -> Tuple[bool, str]:
         # No validation pattern available
         return True, "No validation available"
 
-    if re.match(pattern, key):
+    # fullmatch anchors both ends, so a trailing newline cannot bypass validation
+    # (re.match with a '$'-anchored pattern accepts a single trailing newline).
+    if re.fullmatch(pattern, key):
         return True, "Valid format"
     else:
         return (
