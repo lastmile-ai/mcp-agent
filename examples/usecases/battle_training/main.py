@@ -13,26 +13,38 @@ version, then check the bot's standing on the ladder. An LLM drives the
 tool calls, so it can also iterate on the controller between uploads.
 
 Setup:
-    export BATTLE_TRAINING_API_KEY="<key from create_account>"
-    export OPENAI_API_KEY="<your key>"          # or configure another model
+    export BATTLE_TRAINING_API_KEY=...
+    export OPENAI_API_KEY=...
     uv run main.py
 
-No account yet? Run once without BATTLE_TRAINING_API_KEY and the agent
-will call create_account first; save the returned key (shown once) and
-re-run with it set. Never commit the key.
+This example drives the agent with OpenAI (gpt-4o-mini) via
+OpenAIAugmentedLLM. To use another provider, swap that class for the
+matching AugmentedLLM implementation and adjust the settings below.
+
+No account yet? Set BATTLE_TRAINING_HANDLE and BATTLE_TRAINING_EMAIL,
+then run once without BATTLE_TRAINING_API_KEY: the example calls
+create_account directly (not through the LLM) and prints the returned
+key once. Save it and re-run with BATTLE_TRAINING_API_KEY set. Never
+commit the key. Values may also live in a .env file next to main.py.
 """
 
 import asyncio
 import os
 import time
 
+from dotenv import load_dotenv
+
 from mcp_agent.app import MCPApp
 from mcp_agent.agents.agent import Agent
 from mcp_agent.config import MCPServerSettings, Settings
 from mcp_agent.workflows.llm.augmented_llm_openai import OpenAIAugmentedLLM
 
+load_dotenv()  # so BATTLE_TRAINING_* / OPENAI_API_KEY can live in .env
+
 BOT_NAME = os.environ.get("BATTLE_TRAINING_BOT", "mcp-agent-example-bot")
 API_KEY = os.environ.get("BATTLE_TRAINING_API_KEY", "")
+HANDLE = os.environ.get("BATTLE_TRAINING_HANDLE", "mcp-agent-example")
+EMAIL = os.environ.get("BATTLE_TRAINING_EMAIL", "")
 
 
 def build_settings() -> Settings:
@@ -81,20 +93,32 @@ async def example_usage() -> None:
                 data=[tool.name for tool in tools.tools],
             )
 
-            llm = await agent.attach_llm(OpenAIAugmentedLLM)
-
             if not API_KEY:
-                result = await llm.generate_str(
-                    message=(
-                        "Call get_started, then create_account with handle "
-                        "'mcp-agent-example' and my email from the "
-                        "BATTLE_TRAINING_EMAIL environment note. Report the "
-                        "returned API key exactly once so I can save it, "
-                        "and tell me to re-run with BATTLE_TRAINING_API_KEY set."
+                # Create the account with a direct tool call, not via the
+                # LLM: the API key is shown only once, so it must not
+                # depend on a model call succeeding, and it must not pass
+                # through model context or debug logs.
+                if not EMAIL:
+                    raise SystemExit(
+                        "Set BATTLE_TRAINING_EMAIL (and optionally "
+                        "BATTLE_TRAINING_HANDLE) to create an account, or "
+                        "set BATTLE_TRAINING_API_KEY if you already have one."
                     )
+                result = await agent.call_tool(
+                    "create_account",
+                    {"handle": HANDLE, "email": EMAIL},
+                    server_name="battle_training",
                 )
-                print(result)
+                for block in result.content:
+                    if getattr(block, "text", None):
+                        print(block.text)
+                print(
+                    "Save the API key above (shown once), then re-run with "
+                    "BATTLE_TRAINING_API_KEY set."
+                )
                 return
+
+            llm = await agent.attach_llm(OpenAIAugmentedLLM)
 
             # 1. Learn the controller API and fetch the starter.
             # 2. Create the bot (skip if it already exists).
