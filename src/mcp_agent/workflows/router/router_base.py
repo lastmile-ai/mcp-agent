@@ -204,6 +204,7 @@ class Router(ABC, ContextDependent):
         )
 
     def get_agent_category(self, agent: Agent | AugmentedLLM) -> AgentRouterCategory:
+        underlying_agent = agent.agent if isinstance(agent, AugmentedLLM) else agent
         agent_description = (
             agent.instruction({}) if callable(agent.instruction) else agent.instruction
         )
@@ -214,7 +215,7 @@ class Router(ABC, ContextDependent):
             description=agent_description,
             servers=[
                 self.get_server_category(server_name)
-                for server_name in agent.server_names
+                for server_name in underlying_agent.server_names
             ],
         )
 
