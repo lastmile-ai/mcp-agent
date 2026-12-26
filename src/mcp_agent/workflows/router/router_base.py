@@ -188,6 +188,12 @@ class Router(ABC, ContextDependent):
 
         all_categories = server_categories + agent_categories + function_categories
 
+        seen_names = set()
+        for category in all_categories:
+            if category.name in seen_names:
+                raise ValueError(f"Duplicate router category name: {category.name!r}")
+            seen_names.add(category.name)
+
         self.categories = {category.name: category for category in all_categories}
         self.initialized = True
 
