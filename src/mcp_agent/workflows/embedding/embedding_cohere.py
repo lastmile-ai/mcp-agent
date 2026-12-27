@@ -1,3 +1,4 @@
+import asyncio
 from typing import List, Optional, TYPE_CHECKING
 
 from cohere import Client
@@ -48,7 +49,8 @@ class CohereEmbeddingModel(EmbeddingModel):
             span.set_attribute("data", data)
             span.set_attribute("embedding_dim", self.embedding_dim)
 
-            response = self.client.embed(
+            response = await asyncio.to_thread(
+                self.client.embed,
                 texts=data,
                 model=self.model,
                 input_type="classification",
