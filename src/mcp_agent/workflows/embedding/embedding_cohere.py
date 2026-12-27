@@ -1,6 +1,6 @@
 from typing import List, Optional, TYPE_CHECKING
 
-from cohere import Client
+from cohere import Client, EmbedByTypeResponseEmbeddings
 from numpy import array, float32
 
 from mcp_agent.tracing.semconv import (
@@ -65,7 +65,12 @@ class CohereEmbeddingModel(EmbeddingModel):
                         GEN_AI_USAGE_OUTPUT_TOKENS, response.meta.tokens.output_tokens
                     )
 
-            embeddings = array(response.embeddings, dtype=float32)
+            values = (
+                response.embeddings.float_
+                if isinstance(response.embeddings, EmbedByTypeResponseEmbeddings)
+                else response.embeddings
+            )
+            embeddings = array(values, dtype=float32)
             return embeddings
 
     @property
