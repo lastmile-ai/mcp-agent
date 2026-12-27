@@ -1,3 +1,4 @@
+import asyncio
 from typing import Callable, List, Optional, TYPE_CHECKING
 
 from numpy import mean
@@ -67,6 +68,7 @@ class EmbeddingRouter(Router):
         )
 
         self.embedding_model = embedding_model
+        self._init_lock = asyncio.Lock()
 
     @classmethod
     async def create(
@@ -101,7 +103,7 @@ class EmbeddingRouter(Router):
             category_text = self.format_category(category)
             embedding = await self._compute_embedding([category_text])
             category_with_embedding = EmbeddingRouterCategory(
-                **category.model_dump(), embedding=embedding
+                **category.model_dump(exclude={"embedding"}), embedding=embedding
             )
 
             return category_with_embedding
@@ -109,26 +111,35 @@ class EmbeddingRouter(Router):
         if self.initialized:
             return
 
-        # Create categories for servers, agents, and functions
-        await super().initialize()
-        self.initialized = False  # We are not initialized yet
+        async with self._init_lock:
+            if self.initialized:
+                return
 
-        for name, category in self.server_categories.items():
-            category_with_embedding = await create_category_with_embedding(category)
-            self.server_categories[name] = category_with_embedding
-            self.categories[name] = category_with_embedding
+            # Create categories for servers, agents, and functions
+            await super().initialize()
+            self.initialized = False  # We are not initialized yet
 
-        for name, category in self.agent_categories.items():
-            category_with_embedding = await create_category_with_embedding(category)
-            self.agent_categories[name] = category_with_embedding
-            self.categories[name] = category_with_embedding
+            embedded_servers = {
+                name: await create_category_with_embedding(category)
+                for name, category in self.server_categories.items()
+            }
+            embedded_agents = {
+                name: await create_category_with_embedding(category)
+                for name, category in self.agent_categories.items()
+            }
+            embedded_functions = {
+                name: await create_category_with_embedding(category)
+                for name, category in self.function_categories.items()
+            }
 
-        for name, category in self.function_categories.items():
-            category_with_embedding = await create_category_with_embedding(category)
-            self.function_categories[name] = category_with_embedding
-            self.categories[name] = category_with_embedding
+            self.server_categories.update(embedded_servers)
+            self.agent_categories.update(embedded_agents)
+            self.function_categories.update(embedded_functions)
+            self.categories.update(embedded_servers)
+            self.categories.update(embedded_agents)
+            self.categories.update(embedded_functions)
 
-        self.initialized = True
+            self.initialized = True
 
     async def route(
         self, request: str, top_k: int = 1

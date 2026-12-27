@@ -82,3 +82,104 @@ async def test_embedding_request_allows_other_coroutines_to_progress(
         method.assert_called_once()
     finally:
         request_context.reset(token)
+
+
+class _YieldingEmbeddingModel:
+    embedding_dim = 2
+
+    def __init__(self, fail_on_call: int | None = None):
+        self.calls = 0
+        self.fail_on_call = fail_on_call
+
+    async def embed(self, data):
+        self.calls += 1
+        call_num = self.calls
+        await asyncio.sleep(0)
+        if self.fail_on_call == call_num:
+            raise RuntimeError("transient embedding failure")
+        return np.array(
+            [[1.0, 0.0] if "alpha" in " ".join(data) else [0.0, 1.0] for _ in data],
+            dtype=np.float32,
+        )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_intent_classifier_lazy_init_succeeds(monkeypatch):
+    from mcp_agent.workflows.intent_classifier import (
+        intent_classifier_embedding as mod,
+    )
+    from mcp_agent.workflows.intent_classifier.intent_classifier_base import Intent
+
+    monkeypatch.setattr(mod, "get_tracer", lambda _: NoOpTracer())
+    context = SimpleNamespace(tracing_enabled=False)
+    model = _YieldingEmbeddingModel()
+    classifier = mod.EmbeddingIntentClassifier(
+        intents=[
+            Intent(name="alpha", description="alpha intent"),
+            Intent(name="beta", description="beta intent"),
+        ],
+        embedding_model=model,
+        context=context,
+    )
+
+    first, second = await asyncio.gather(
+        classifier.classify("alpha"),
+        classifier.classify("beta"),
+    )
+    assert first[0].intent == "alpha"
+    assert second[0].intent == "beta"
+    assert model.calls == 4  # 2 intents initialized once + 2 classify queries
+
+
+@pytest.mark.asyncio
+async def test_intent_classifier_retry_after_partial_init_failure(monkeypatch):
+    from mcp_agent.workflows.intent_classifier import (
+        intent_classifier_embedding as mod,
+    )
+    from mcp_agent.workflows.intent_classifier.intent_classifier_base import Intent
+
+    monkeypatch.setattr(mod, "get_tracer", lambda _: NoOpTracer())
+    context = SimpleNamespace(tracing_enabled=False)
+    model = _YieldingEmbeddingModel(fail_on_call=2)
+    classifier = mod.EmbeddingIntentClassifier(
+        intents=[
+            Intent(name="alpha", description="alpha intent"),
+            Intent(name="beta", description="beta intent"),
+        ],
+        embedding_model=model,
+        context=context,
+    )
+
+    with pytest.raises(RuntimeError, match="transient embedding failure"):
+        await classifier.initialize()
+    assert classifier.initialized is False
+
+    results = await classifier.classify("alpha")
+    assert results[0].intent == "alpha"
+    assert classifier.initialized is True
+
+
+@pytest.mark.asyncio
+async def test_concurrent_embedding_router_lazy_init_succeeds():
+    from mcp_agent.workflows.router.router_embedding import EmbeddingRouter
+
+    def alpha_fn():
+        """Handle alpha tasks."""
+
+    def beta_fn():
+        """Handle beta tasks."""
+
+    model = _YieldingEmbeddingModel()
+    router = EmbeddingRouter(
+        embedding_model=model,
+        functions=[alpha_fn, beta_fn],
+        context=SimpleNamespace(tracing_enabled=False, server_registry=None),
+    )
+
+    first, second = await asyncio.gather(
+        router.route("alpha"),
+        router.route("beta"),
+    )
+    assert first[0].result is alpha_fn
+    assert second[0].result is beta_fn
+    assert model.calls == 4  # 2 categories initialized once + 2 route queries
