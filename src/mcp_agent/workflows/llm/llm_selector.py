@@ -124,7 +124,11 @@ class ModelSelector(ContextDependent):
             self.benchmark_weights = benchmark_weights
         else:
             # Defaults for how much to value each benchmark metric (must add to 1)
-            self.benchmark_weights = {"mmlu": 0.4, "gsm8k": 0.3, "bbh": 0.3}
+            self.benchmark_weights = {
+                "mmlu_score": 0.4,
+                "gsm8k_score": 0.3,
+                "bbh_score": 0.3,
+            }
 
         if abs(sum(self.benchmark_weights.values()) - 1.0) > 1e-6:
             raise ValueError("Benchmark weights must sum to 1.0")
