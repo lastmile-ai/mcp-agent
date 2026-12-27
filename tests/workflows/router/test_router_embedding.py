@@ -199,10 +199,7 @@ class TestEmbeddingRouter:
         assert router.initialize.called
         assert router._route_with_embedding.call_count == 1
         assert len(results) == 2
-        assert (
-            results[0] == "test_server1"
-        )  # Note: route_to_server returns just the result value
-        assert results[1] == "test_server2"
+        assert results == [mock_result1, mock_result2]
 
         # Check _route_with_embedding parameters
         call_args = router._route_with_embedding.call_args
@@ -256,10 +253,7 @@ class TestEmbeddingRouter:
         assert router.initialize.called
         assert router._route_with_embedding.call_count == 1
         assert len(results) == 2
-        assert (
-            results[0] == mock_agent
-        )  # Note: route_to_agent returns just the result value
-        assert results[1] == mock_agent2
+        assert results == [mock_result1, mock_result2]
 
         # Check _route_with_embedding parameters
         call_args = router._route_with_embedding.call_args
@@ -313,10 +307,7 @@ class TestEmbeddingRouter:
         assert router.initialize.called
         assert router._route_with_embedding.call_count == 1
         assert len(results) == 2
-        assert (
-            results[0] == test_function
-        )  # Note: route_to_function returns just the result value
-        assert results[1] == test_function2
+        assert results == [mock_result1, mock_result2]
 
         # Check _route_with_embedding parameters
         call_args = router._route_with_embedding.call_args

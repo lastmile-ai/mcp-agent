@@ -153,7 +153,7 @@ class EmbeddingRouter(Router):
             include_agents=False,
             include_functions=False,
         )
-        return [r.result for r in results[:top_k]]
+        return results[:top_k]
 
     async def route_to_agent(
         self, request: str, top_k: int = 1
@@ -169,7 +169,7 @@ class EmbeddingRouter(Router):
             include_agents=True,
             include_functions=False,
         )
-        return [r.result for r in results[:top_k]]
+        return results[:top_k]
 
     async def route_to_function(
         self, request: str, top_k: int = 1
@@ -185,7 +185,7 @@ class EmbeddingRouter(Router):
             include_agents=False,
             include_functions=True,
         )
-        return [r.result for r in results[:top_k]]
+        return results[:top_k]
 
     async def _route_with_embedding(
         self,
