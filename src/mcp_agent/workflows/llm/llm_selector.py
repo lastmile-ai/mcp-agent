@@ -384,7 +384,8 @@ class ModelSelector(ContextDependent):
         for bench, score in benchmark_dict.items():
             key = f"max_{bench}"
             if score is not None and key in max_values:
-                scores.append(score / max_values[key])
+                maximum = max_values[key]
+                scores.append(score / maximum if maximum != 0 else 0.0)
                 if bench in self.benchmark_weights:
                     weights.append(self.benchmark_weights[bench])
                 else:
