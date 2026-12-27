@@ -394,6 +394,8 @@ class ModelSelector(ContextDependent):
         if not scores:
             return 0
         elif use_weights:
+            if not sum(weights):
+                return 0
             return average(scores, weights=weights)
         else:
             return average(scores)
