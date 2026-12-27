@@ -1,3 +1,4 @@
+import asyncio
 from typing import List, Optional, TYPE_CHECKING
 
 from numpy import mean
@@ -52,6 +53,7 @@ class EmbeddingIntentClassifier(IntentClassifier):
         super().__init__(intents=intents, context=context, **kwargs)
         self.embedding_model = embedding_model
         self.initialized = False
+        self._init_lock = asyncio.Lock()
 
     @classmethod
     async def create(
@@ -78,23 +80,29 @@ class EmbeddingIntentClassifier(IntentClassifier):
         if self.initialized:
             return
 
-        for intent in self.intents.values():
-            # Combine all text for a rich intent representation
-            intent_texts = [intent.name, intent.description] + intent.examples
+        async with self._init_lock:
+            if self.initialized:
+                return
 
-            # Get embeddings for all texts
-            embeddings = await self.embedding_model.embed(intent_texts)
+            embedded_intents = {}
+            for intent in self.intents.values():
+                # Combine all text for a rich intent representation
+                intent_texts = [intent.name, intent.description] + intent.examples
 
-            # Use mean pooling to combine embeddings
-            embedding = mean(embeddings, axis=0)
+                # Get embeddings for all texts
+                embeddings = await self.embedding_model.embed(intent_texts)
 
-            # Create intents with embeddings
-            self.intents[intent.name] = EmbeddingIntent(
-                **intent.model_dump(),
-                embedding=embedding,
-            )
+                # Use mean pooling to combine embeddings
+                embedding = mean(embeddings, axis=0)
 
-        self.initialized = True
+                # Create intents with embeddings
+                embedded_intents[intent.name] = EmbeddingIntent(
+                    **intent.model_dump(exclude={"embedding"}),
+                    embedding=embedding,
+                )
+
+            self.intents.update(embedded_intents)
+            self.initialized = True
 
     async def classify(
         self, request: str, top_k: int = 1

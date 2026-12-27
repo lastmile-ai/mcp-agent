@@ -1,3 +1,4 @@
+import asyncio
 from typing import List, Optional, TYPE_CHECKING
 
 from numpy import array, float32, stack
@@ -39,8 +40,11 @@ class OpenAIEmbeddingModel(EmbeddingModel):
             span.set_attribute("data", data)
             span.set_attribute("embedding_dim", self.embedding_dim)
 
-            response = self.client.embeddings.create(
-                model=self.model, input=data, encoding_format="float"
+            response = await asyncio.to_thread(
+                self.client.embeddings.create,
+                model=self.model,
+                input=data,
+                encoding_format="float",
             )
 
             span.set_attribute(GEN_AI_RESPONSE_MODEL, response.model)
