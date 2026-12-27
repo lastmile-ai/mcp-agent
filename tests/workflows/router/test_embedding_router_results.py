@@ -33,29 +33,38 @@ def other_function(text: str) -> str:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["server", "agent", "function"])
 @pytest.mark.parametrize("top_k", [0, 1, 2])
-async def test_specialized_routes_preserve_results(kind, top_k):
+@pytest.mark.parametrize("other_first", [False, True])
+async def test_specialized_routes_preserve_results(kind, top_k, other_first):
+    server_names = (
+        ["other_server", "preferred_server"]
+        if other_first
+        else ["preferred_server", "other_server"]
+    )
     settings = Settings(
-        mcp={
-            "servers": {
-                name: {"command": "unused"}
-                for name in ("preferred_server", "other_server")
-            }
-        }
+        mcp={"servers": {name: {"command": "unused"} for name in server_names}}
     )
     context = Context(config=settings, server_registry=ServerRegistry(config=settings))
-    agents = [
-        Agent(name=name, context=context) for name in ("preferred_agent", "other_agent")
-    ]
-    targets = {
+    agent_names = (
+        ("other_agent", "preferred_agent")
+        if other_first
+        else ("preferred_agent", "other_agent")
+    )
+    agents = [Agent(name=name, context=context) for name in agent_names]
+    functions = (
+        [other_function, preferred_function]
+        if other_first
+        else [preferred_function, other_function]
+    )
+    expected = {
         "server": ["preferred_server", "other_server"],
-        "agent": agents,
+        "agent": ["preferred_agent", "other_agent"],
         "function": [preferred_function, other_function],
     }
     router = EmbeddingRouter(
         embedding_model=LocalEmbeddingModel(context=context),
-        server_names=targets["server"],
+        server_names=server_names,
         agents=agents,
-        functions=targets["function"],
+        functions=functions,
         context=context,
     )
 
@@ -67,7 +76,7 @@ async def test_specialized_routes_preserve_results(kind, top_k):
         assert isinstance(result, RouterResult)
         if kind == "agent":
             assert isinstance(result.result, Agent)
-            assert result.result.name == targets[kind][index].name
+            assert result.result.name == expected[kind][index]
         else:
-            assert result.result == targets[kind][index]
+            assert result.result == expected[kind][index]
         assert result.p_score == pytest.approx(1.0 if index == 0 else 0.0)
