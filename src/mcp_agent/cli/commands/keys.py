@@ -115,7 +115,7 @@ def _mask_key(key: str, show_chars: int = 4) -> str:
     """Mask an API key, showing only last few characters."""
     if not key:
         return ""
-    if len(key) <= show_chars:
+    if show_chars <= 0 or len(key) <= show_chars:
         return "***"
     return f"***{key[-show_chars:]}"
 

@@ -76,3 +76,9 @@ def test_provider_without_pattern():
 )
 def test_mask_key(key, expected):
     assert _mask_key(key) == expected
+
+
+@pytest.mark.parametrize("show_chars", [0, -1, -4])
+def test_mask_key_never_leaks_key_with_non_positive_show_chars(show_chars):
+    """Non-positive show_chars must not expose the key via key[-0:] / key[-(-1):]."""
+    assert _mask_key("sk-supersecretkey", show_chars) == "***"
