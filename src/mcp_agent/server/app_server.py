@@ -175,6 +175,37 @@ def get_current_identity() -> OAuthUserIdentity | None:
     return _CURRENT_IDENTITY.get()
 
 
+def _check_gateway_auth(request: Request) -> JSONResponse | None:
+    """
+    Check shared-secret authentication for internal endpoints.
+
+    Returns JSONResponse with error if auth fails, None if auth passes.
+    """
+    gw_token = os.environ.get("MCP_GATEWAY_TOKEN")
+    if not gw_token:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "unauthorized: MCP_GATEWAY_TOKEN is not configured",
+            },
+            status_code=401,
+        )
+
+    bearer = request.headers.get("Authorization", "")
+    bearer_token = (
+        bearer.split(" ", 1)[1] if bearer.lower().startswith("bearer ") else ""
+    )
+    header_tok = request.headers.get("X-MCP-Gateway-Token", "")
+
+    if not (
+        secrets.compare_digest(header_tok, gw_token)
+        or secrets.compare_digest(bearer_token, gw_token)
+    ):
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+
+    return None  # Auth passed
+
+
 def _resolve_identity_for_request(
     ctx: MCPContext | None = None,
     app_context: "Context" | None = None,
@@ -964,32 +995,6 @@ def create_mcp_server_for_app(app: MCPApp, **kwargs: Any) -> FastMCP:
                 )
             finally:
                 reset_current_request_context(ctx_token)
-
-        # Helper function for shared authentication
-        def _check_gateway_auth(request: Request) -> JSONResponse | None:
-            """
-            Check optional shared-secret authentication for internal endpoints.
-            Returns JSONResponse with error if auth fails, None if auth passes.
-            """
-            gw_token = os.environ.get("MCP_GATEWAY_TOKEN")
-            if not gw_token:
-                return None  # No auth required if no token is set
-
-            bearer = request.headers.get("Authorization", "")
-            bearer_token = (
-                bearer.split(" ", 1)[1] if bearer.lower().startswith("bearer ") else ""
-            )
-            header_tok = request.headers.get("X-MCP-Gateway-Token", "")
-
-            if not (
-                secrets.compare_digest(header_tok, gw_token)
-                or secrets.compare_digest(bearer_token, gw_token)
-            ):
-                return JSONResponse(
-                    {"ok": False, "error": "unauthorized"}, status_code=401
-                )
-
-            return None  # Auth passed
 
         # Helper functions for request handling
         async def _handle_request_via_rpc(
