@@ -1,3 +1,7 @@
+<p align="center">
+  <strong>English</strong> | <a href="./README.ar.md">العربية</a>
+</p>
+
 # Simplest Usage of MCP Agent - Hello World!
 
 This MCP Agent app uses a client to connect to the [fetch server](https://github.com/modelcontextprotocol/servers/tree/main/src/fetch) and the [filesystem server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) to print the tools available for each MCP server.
