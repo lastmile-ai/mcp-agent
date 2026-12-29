@@ -80,7 +80,10 @@ class EmbeddingIntentClassifier(IntentClassifier):
 
         for intent in self.intents.values():
             # Combine all text for a rich intent representation
-            intent_texts = [intent.name, intent.description] + intent.examples
+            intent_texts = [intent.name]
+            if intent.description:
+                intent_texts.append(intent.description)
+            intent_texts.extend(intent.examples)
 
             # Get embeddings for all texts
             embeddings = await self.embedding_model.embed(intent_texts)
