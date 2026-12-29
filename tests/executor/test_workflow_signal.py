@@ -428,6 +428,17 @@ class TestLocalSignalStore:
         assert "missing" not in store._waiters
 
     @pytest.mark.asyncio
+    async def test_cancel_only_waiter_removes_group(self, store):
+        task = asyncio.create_task(store.wait_for("missing"))
+        await asyncio.sleep(0)
+        assert "missing" in store._waiters
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert "missing" not in store._waiters
+
+    @pytest.mark.asyncio
     async def test_cancel_one_waiter_keeps_the_other(self, store):
         cancelled = asyncio.create_task(store.wait_for("shared"))
         active = asyncio.create_task(store.wait_for("shared"))
@@ -447,8 +458,9 @@ class TestLocalSignalStore:
     async def test_new_waiter_after_emit_survives_earlier_cleanup(self, store):
         first = asyncio.create_task(store.wait_for("shared", timeout_seconds=1))
         await asyncio.sleep(0)
-        await store.emit("shared", "first")
+        # Queue registration before emit schedules the first waiter's cleanup.
         second = asyncio.create_task(store.wait_for("shared", timeout_seconds=1))
+        await store.emit("shared", "first")
         await asyncio.sleep(0)
         assert await first == "first"
         await store.emit("shared", "second")
