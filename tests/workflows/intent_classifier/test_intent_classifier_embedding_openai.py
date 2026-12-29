@@ -67,6 +67,7 @@ class TestOpenAIEmbeddingIntentClassifier:
             assert classifier is not None
             assert len(classifier.intents) == len(test_intents)
             assert isinstance(classifier.embedding_model, MockOpenAIEmbeddingModel)
+            assert classifier.embedding_model.context is mock_context
             assert classifier.initialized is False
 
     # Test 2: Initialization with custom embedding model

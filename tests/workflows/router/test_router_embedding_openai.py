@@ -57,6 +57,7 @@ class TestOpenAIEmbeddingRouter:
             assert router is not None
             assert isinstance(router, EmbeddingRouter)
             assert isinstance(router.embedding_model, MockOpenAIEmbeddingModel)
+            assert router.embedding_model.context is setup_openai_context
             assert (
                 router.embedding_model.model == "text-embedding-3-small"
             )  # Default model

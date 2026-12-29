@@ -22,7 +22,7 @@ class OpenAIEmbeddingIntentClassifier(EmbeddingIntentClassifier):
         context: Optional["Context"] = None,
         **kwargs,
     ):
-        embedding_model = embedding_model or OpenAIEmbeddingModel()
+        embedding_model = embedding_model or OpenAIEmbeddingModel(context=context)
         super().__init__(
             embedding_model=embedding_model, intents=intents, context=context, **kwargs
         )

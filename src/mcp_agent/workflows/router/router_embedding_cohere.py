@@ -24,7 +24,7 @@ class CohereEmbeddingRouter(EmbeddingRouter):
         context: Optional["Context"] = None,
         **kwargs,
     ):
-        embedding_model = embedding_model or CohereEmbeddingModel()
+        embedding_model = embedding_model or CohereEmbeddingModel(context=context)
 
         super().__init__(
             embedding_model=embedding_model,
