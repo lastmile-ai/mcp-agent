@@ -869,6 +869,35 @@ class TestTokenCounter:
         assert await token_counter.unwatch(watch_id) is False
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("node_type", ["agent", "workflow"])
+    async def test_breakdown_combines_repeated_scopes(self, token_counter, node_type):
+        breakdown = (
+            token_counter.get_agents_breakdown
+            if node_type == "agent"
+            else token_counter.get_workflows_breakdown
+        )
+        await token_counter.push("app", "app")
+        async with token_counter.scope("worker", node_type):
+            await token_counter.record_usage(10, 2)
+            async with token_counter.scope("intermediate", node_type):
+                async with token_counter.scope("worker", node_type):
+                    await token_counter.record_usage(5, 1)
+        other_type = "workflow" if node_type == "agent" else "agent"
+        async with token_counter.scope("worker", other_type):
+            async with token_counter.scope("worker", node_type):
+                await token_counter.record_usage(20, 3)
+
+        # Repeated reads must not add into a cached subtree aggregate.
+        for _ in range(2):
+            usage = (await breakdown())["worker"]
+            assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (
+                35,
+                6,
+                41,
+            )
+        assert (await token_counter.get_app_usage()).total_tokens == 41
+
+    @pytest.mark.asyncio
     async def test_get_agents_workflows_breakdown(self, token_counter):
         """Test getting breakdown by agent and workflow types"""
         await token_counter.push("app", "app")

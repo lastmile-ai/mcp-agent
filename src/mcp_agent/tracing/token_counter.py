@@ -1575,23 +1575,33 @@ class TokenCounter:
                 child_usage=child_usage,
             )
 
-    async def get_agents_breakdown(self) -> Dict[str, TokenUsage]:
-        """Get token usage breakdown by agent"""
-        agents = await self.find_nodes_by_type("agent")
-        breakdown = {}
-        for agent in agents:
-            usage = agent.aggregate_usage()
-            breakdown[agent.name] = usage
+    async def _usage_by_name(self, node_type: str) -> Dict[str, TokenUsage]:
+        breakdown: Dict[str, TokenUsage] = {}
+        for node in await self.find_nodes_by_type(node_type):
+            # An enclosing scope with the same name already includes this subtree.
+            parent = node.parent
+            while parent is not None:
+                if parent.node_type == node_type and parent.name == node.name:
+                    break
+                parent = parent.parent
+            if parent is not None:
+                continue
+
+            # Accumulate into a fresh value, never into the node's cached usage.
+            usage = node.aggregate_usage()
+            total = breakdown.setdefault(node.name, TokenUsage())
+            total.input_tokens += usage.input_tokens
+            total.output_tokens += usage.output_tokens
+            total.total_tokens += usage.total_tokens
         return breakdown
 
+    async def get_agents_breakdown(self) -> Dict[str, TokenUsage]:
+        """Get inclusive token usage across all scopes of each agent name."""
+        return await self._usage_by_name("agent")
+
     async def get_workflows_breakdown(self) -> Dict[str, TokenUsage]:
-        """Get token usage breakdown by workflow"""
-        workflows = await self.find_nodes_by_type("workflow")
-        breakdown = {}
-        for workflow in workflows:
-            usage = workflow.aggregate_usage()
-            breakdown[workflow.name] = usage
-        return breakdown
+        """Get inclusive token usage across all scopes of each workflow name."""
+        return await self._usage_by_name("workflow")
 
     async def get_models_breakdown(self) -> List[ModelUsageDetail]:
         """
