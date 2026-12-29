@@ -202,7 +202,7 @@ class EvaluatorOptimizerLLM(AugmentedLLM[MessageParamT, MessageT]):
                         f"initial_response.message.{i}",
                     )
 
-            while refinement_count < self.max_refinements:
+            while 0 < self.max_refinements and refinement_count <= self.max_refinements:
                 logger.debug("Optimizer result:", data=response)
 
                 # Evaluate current response
@@ -296,6 +296,9 @@ class EvaluatorOptimizerLLM(AugmentedLLM[MessageParamT, MessageT]):
                             "refinement": refinement_count,
                         },
                     )
+                    break
+
+                if refinement_count >= self.max_refinements:
                     break
 
                 # Generate refined response
