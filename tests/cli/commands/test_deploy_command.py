@@ -17,6 +17,27 @@ from mcp_agent.cli.core.constants import (
 )
 from mcp_agent.cli.mcp_app.mock_client import MOCK_APP_ID, MOCK_APP_NAME
 from mcp_agent.cli.cloud.commands import deploy_config
+from mcp_agent.cli.cloud.commands.deploy.main import _deploy_with_retry
+
+
+@pytest.mark.asyncio
+async def test_deploy_failure_without_git_metadata_sends_one_request(tmp_path):
+    client = AsyncMock()
+    client.deploy_app.side_effect = TimeoutError("deployment timed out")
+
+    with (
+        patch("mcp_agent.cli.cloud.commands.deploy.main.wrangler_deploy"),
+        patch(
+            "mcp_agent.cli.cloud.commands.deploy.main.get_git_metadata",
+            return_value=None,
+        ),
+        pytest.raises(TimeoutError, match="deployment timed out"),
+    ):
+        await _deploy_with_retry(
+            "app", "test", tmp_path, client, retry_count=1, ignore=None
+        )
+
+    client.deploy_app.assert_awaited_once_with(app_id="app", deployment_metadata=None)
 
 
 @pytest.fixture
