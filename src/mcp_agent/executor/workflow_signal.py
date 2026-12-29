@@ -363,16 +363,13 @@ class LocalSignalStore:
     """
 
     def __init__(self):
-        # For each signal_name, store a list of futures that are waiting for it
-        self._waiters: Dict[str, List[asyncio.Future]] = {}
+        # Preserve registration order and support constant-time cancellation.
+        self._waiters: Dict[str, Dict[asyncio.Future, None]] = {}
 
     async def emit(self, signal_name: str, payload: Any):
-        # If we have waiting futures, set their result
-        if signal_name in self._waiters:
-            for future in self._waiters[signal_name]:
-                if not future.done():
-                    future.set_result(payload)
-            self._waiters[signal_name].clear()
+        for future in self._waiters.pop(signal_name, {}):
+            if not future.done():
+                future.set_result(payload)
 
     async def wait_for(
         self, signal_name: str, timeout_seconds: int | None = None
@@ -380,18 +377,18 @@ class LocalSignalStore:
         loop = asyncio.get_running_loop()
         future = loop.create_future()
 
-        self._waiters.setdefault(signal_name, []).append(future)
-
-        if timeout_seconds is not None:
-            try:
+        waiters = self._waiters.setdefault(signal_name, {})
+        waiters[future] = None
+        try:
+            if timeout_seconds is not None:
                 return await asyncio.wait_for(future, timeout=timeout_seconds)
-            except asyncio.TimeoutError:
-                # remove the fut from list
-                if not future.done():
-                    self._waiters[signal_name].remove(future)
-                raise
-        else:
             return await future
+        finally:
+            del waiters[future]
+            # emit() may already have detached this group and a new one may
+            # have registered under the same signal name.
+            if not waiters and self._waiters.get(signal_name) is waiters:
+                del self._waiters[signal_name]
 
 
 class SignalWaitCallback(Protocol):
