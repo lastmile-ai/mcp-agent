@@ -267,12 +267,8 @@ class AsyncioExecutor(Executor):
                 elif asyncio.iscoroutinefunction(task):
                     return await task(*args, **kwargs)
                 else:
-                    # Execute the callable and await if it returns a coroutine
-                    loop = asyncio.get_running_loop()
-
-                    # Using partial to handle both args and kwargs together
-                    wrapped_task = functools.partial(task, *args, **kwargs)
-                    result = await loop.run_in_executor(None, wrapped_task)
+                    # Copy the current request and tracing context into the worker.
+                    result = await asyncio.to_thread(task, *args, **kwargs)
 
                     # Handle case where the sync function returns a coroutine
                     if asyncio.iscoroutine(result):
