@@ -90,7 +90,7 @@ class EmbeddingIntentClassifier(IntentClassifier):
 
             # Create intents with embeddings
             self.intents[intent.name] = EmbeddingIntent(
-                **intent.model_dump(),
+                **intent.model_dump(exclude={"embedding"}),
                 embedding=embedding,
             )
 
