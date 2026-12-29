@@ -248,7 +248,9 @@ class ModelSelector(ContextDependent):
 
             scores = []
 
-            io_ratio = getattr(model_preferences, "ioRatio", 3.0) or 3.0
+            io_ratio = getattr(model_preferences, "ioRatio", None)
+            if io_ratio is None:
+                io_ratio = 3.0
             max_cost = max(
                 self._calculate_total_cost(model, io_ratio) for model in self.models
             )
@@ -367,8 +369,10 @@ class ModelSelector(ContextDependent):
         """Normalized 0->1 cost score for a model."""
         # Prefer the user-provided blend ratio if available; fallback to 3:1
         try:
-            io_ratio = getattr(model_preferences, "ioRatio", 3.0) or 3.0
+            io_ratio = getattr(model_preferences, "ioRatio", None)
         except Exception:
+            io_ratio = None
+        if io_ratio is None:
             io_ratio = 3.0
         total_cost = self._calculate_total_cost(model, io_ratio)
         if max_cost <= 0:
