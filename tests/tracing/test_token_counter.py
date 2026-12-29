@@ -879,10 +879,13 @@ class TestTokenCounter:
         await token_counter.push("app", "app")
         async with token_counter.scope("worker", node_type):
             await token_counter.record_usage(10, 2)
+            async with token_counter.scope("intermediate", node_type):
+                async with token_counter.scope("worker", node_type):
+                    await token_counter.record_usage(5, 1)
+        other_type = "workflow" if node_type == "agent" else "agent"
+        async with token_counter.scope("worker", other_type):
             async with token_counter.scope("worker", node_type):
-                await token_counter.record_usage(5, 1)
-        async with token_counter.scope("worker", node_type):
-            await token_counter.record_usage(20, 3)
+                await token_counter.record_usage(20, 3)
 
         # Repeated reads must not add into a cached subtree aggregate.
         for _ in range(2):
