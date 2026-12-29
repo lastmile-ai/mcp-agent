@@ -1,4 +1,5 @@
 from unittest.mock import patch
+import asyncio
 import numpy as np
 import pytest
 from typing import List, Optional, TYPE_CHECKING
@@ -47,6 +48,46 @@ class TestOpenAIEmbeddingIntentClassifier:
     """
     Tests for the OpenAIEmbeddingIntentClassifier class.
     """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+    async def test_classify_retries_interrupted_initialization(
+        self, test_intents, mock_context, error_type
+    ):
+        failure = error_type("embedding interrupted")
+        test_intents[0].metadata["team"] = "support"
+
+        class InterruptedEmbeddingModel(MockOpenAIEmbeddingModel):
+            calls = 0
+
+            async def embed(self, data: List[str]) -> FloatArray:
+                self.calls += 1
+                if self.calls == 2:
+                    raise failure
+                return await super().embed(data)
+
+        classifier = OpenAIEmbeddingIntentClassifier(
+            intents=test_intents,
+            embedding_model=InterruptedEmbeddingModel(),
+            context=mock_context,
+        )
+
+        with pytest.raises(error_type) as caught:
+            await classifier.classify("Hello", top_k=3)
+        assert caught.value is failure
+        assert classifier.initialized is False
+
+        results = await classifier.classify("Hello", top_k=3)
+
+        assert classifier.initialized is True
+        assert {result.intent for result in results} == {
+            intent.name for intent in test_intents
+        }
+        for original in test_intents:
+            restored = classifier.intents[original.name]
+            assert restored.description == original.description
+            assert restored.examples == original.examples
+            assert restored.metadata == original.metadata
 
     # Test 1: Basic initialization
     def test_initialization(self, test_intents, mock_context):
