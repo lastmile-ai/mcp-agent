@@ -248,10 +248,15 @@ class ModelSelector(ContextDependent):
 
             scores = []
 
+            io_ratio = getattr(model_preferences, "ioRatio", 3.0) or 3.0
+            max_cost = max(
+                self._calculate_total_cost(model, io_ratio) for model in self.models
+            )
+
             # Next, we'll use the benchmark weights to decide the best model
             for model in candidate_models:
                 cost_score = self._calculate_cost_score(
-                    model, model_preferences, max_cost=self.max_values["max_cost"]
+                    model, model_preferences, max_cost=max_cost
                 )
                 speed_score = self._calculate_speed_score(
                     model,
