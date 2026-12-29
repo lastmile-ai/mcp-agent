@@ -1,13 +1,18 @@
 from unittest.mock import patch
+import json
+import httpx
 import numpy as np
 import pytest
+from openai import OpenAI
 from typing import List, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mcp_agent.core.context import Context
 
 from mcp_agent.workflows.embedding.embedding_base import FloatArray
+from mcp_agent.workflows.embedding.embedding_openai import OpenAIEmbeddingModel
 from mcp_agent.workflows.intent_classifier.intent_classifier_base import (
+    Intent,
     IntentClassificationResult,
 )
 from mcp_agent.workflows.intent_classifier.intent_classifier_embedding import (
@@ -47,6 +52,70 @@ class TestOpenAIEmbeddingIntentClassifier:
     """
     Tests for the OpenAIEmbeddingIntentClassifier class.
     """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "description,examples",
+        [(None, []), ("", ["Hello", "Hi"]), ("A friendly greeting", ["Hello", "Hi"])],
+    )
+    async def test_optional_description_produces_valid_embedding_requests(
+        self, mock_context, description, examples
+    ):
+        inputs = []
+
+        def respond(request):
+            body = json.loads(request.content)
+            texts = body["input"]
+            inputs.append(texts)
+            if not all(isinstance(text, str) and text for text in texts):
+                return httpx.Response(
+                    400,
+                    json={"error": {"message": "input must contain non-empty strings"}},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "model": body["model"],
+                    "data": [
+                        {
+                            "object": "embedding",
+                            "index": index,
+                            "embedding": [1.0] * 1536,
+                        }
+                        for index in range(len(texts))
+                    ],
+                    "usage": {"prompt_tokens": len(texts), "total_tokens": len(texts)},
+                },
+            )
+
+        with OpenAI(
+            api_key="test-key",
+            http_client=httpx.Client(transport=httpx.MockTransport(respond)),
+        ) as client:
+            model = OpenAIEmbeddingModel(context=mock_context)
+            model.client.close()
+            model.client = client
+            classifier = OpenAIEmbeddingIntentClassifier(
+                intents=[
+                    Intent(
+                        name="greeting",
+                        description=description,
+                        examples=examples,
+                    )
+                ],
+                embedding_model=model,
+                context=mock_context,
+            )
+
+            results = await classifier.classify("Hello")
+
+        expected = ["greeting"]
+        if description:
+            expected.append(description)
+        assert inputs == [expected + examples, ["Hello"]]
+        assert results[0].intent == "greeting"
+        assert results[0].p_score == pytest.approx(1.0)
 
     # Test 1: Basic initialization
     def test_initialization(self, test_intents, mock_context):
