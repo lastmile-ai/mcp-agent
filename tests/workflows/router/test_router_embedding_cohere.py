@@ -57,6 +57,7 @@ class TestCohereEmbeddingRouter:
             assert router is not None
             assert isinstance(router, EmbeddingRouter)
             assert isinstance(router.embedding_model, MockCohereEmbeddingModel)
+            assert router.embedding_model.context is setup_cohere_context
             assert router.embedding_model.model == "embed-english-v3.0"  # Default model
             assert router.server_names == ["test_server"]
             assert router.agents == [mock_agent]
