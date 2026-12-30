@@ -5,7 +5,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from mcp.types import Tool
+from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 import src.mcp_agent.mcp.mcp_aggregator as mcp_aggregator_mod
 
 
@@ -818,6 +819,34 @@ async def test_mcp_compound_server_list_tools_and_prompts(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "expected",
+    [
+        CallToolResult(
+            content=[TextContent(type="text", text="42")],
+            structuredContent={"answer": 42},
+            _meta={"source": "srv1"},
+        ),
+        CallToolResult(
+            content=[TextContent(type="text", text="Tool failed")],
+            isError=True,
+        ),
+    ],
+    ids=["structured", "tool-error"],
+)
+async def test_mcp_compound_server_preserves_tool_result(expected):
+    server = mcp_aggregator_mod.MCPCompoundServer(server_names=["srv1"])
+    tool = Tool(name="srv1_toolA", inputSchema={"type": "object"})
+    server.aggregator.list_tools = AsyncMock(return_value=ListToolsResult(tools=[tool]))
+    server.aggregator.call_tool = AsyncMock(return_value=expected)
+
+    async with create_connected_server_and_client_session(server) as client:
+        result = await client.call_tool(tool.name, arguments={"x": 1})
+
+    assert result == expected
+
+
+@pytest.mark.asyncio
 async def test_mcp_compound_server_call_tool_and_get_prompt(monkeypatch):
     # Patch MCPAggregator to avoid real async work
     class DummyAggregator:
@@ -827,7 +856,9 @@ async def test_mcp_compound_server_call_tool_and_get_prompt(monkeypatch):
         async def call_tool(self, name, arguments=None):
             if name == "fail":
                 raise RuntimeError("tool error")
-            return SimpleNamespace(content="tool_result")
+            return CallToolResult(
+                content=[TextContent(type="text", text="tool_result")]
+            )
 
         async def get_prompt(self, name, arguments=None):
             if name == "fail":
@@ -844,7 +875,7 @@ async def test_mcp_compound_server_call_tool_and_get_prompt(monkeypatch):
 
     # Successful tool call
     result = await compound_server._call_tool("some_tool", arguments={"x": 1})
-    assert result == "tool_result"
+    assert result.content == [TextContent(type="text", text="tool_result")]
 
     # Tool call error
     result = await compound_server._call_tool("fail", arguments={})

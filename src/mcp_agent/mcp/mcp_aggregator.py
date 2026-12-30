@@ -1399,8 +1399,7 @@ class MCPCompoundServer(Server):
     ) -> CallToolResult:
         """Call a specific tool from the aggregated servers."""
         try:
-            result = await self.aggregator.call_tool(name=name, arguments=arguments)
-            return result.content
+            return await self.aggregator.call_tool(name=name, arguments=arguments)
         except Exception as e:
             return CallToolResult(
                 isError=True,
