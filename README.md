@@ -718,8 +718,7 @@ You can use mcp-agent applications in a standalone fashion (i.e. they aren't par
 
 ### How do I deploy to Cloud?
 
-Run `uvx mcp-agent deploy <app-name>` after logging in with `uvx mcp-agent login`. The CLI packages your project, provisions secrets, and exposes an MCP endpoint backed by a durable Temporal runtime. See the [Cloud quickstart](https://docs.mcp-agent.com/get-started/
-cloud) for step-by-step screenshots and CLI output.
+Run `uvx mcp-agent deploy <app-name>` after logging in with `uvx mcp-agent login`. The CLI packages your project, provisions secrets, and exposes an MCP endpoint backed by a durable Temporal runtime. See the [Cloud quickstart](https://docs.mcp-agent.com/get-started/cloud) for step-by-step screenshots and CLI output.
 
 ### Where is the API reference?
 

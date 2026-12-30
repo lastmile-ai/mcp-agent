@@ -750,8 +750,7 @@ uvx mcp-agent cloud apps list
 <a id="how-do-i-deploy-to-cloud"></a>
 ### كيف أنشر إلى السحابة؟
 
-نفّذ `uvx mcp-agent deploy <app-name>` بعد تسجيل الدخول باستخدام `uvx mcp-agent login`. تحزم واجهة سطر الأوامر مشروعك وتهيّئ الأسرار وتكشف نقطة نهاية MCP مدعومة ببيئة تشغيل Temporal متينة. راجع [البدء السريع للسحابة](https://docs.mcp-agent.com/get-started/
-cloud) للحصول على لقطات شاشة ومخرجات CLI خطوة بخطوة.
+نفّذ `uvx mcp-agent deploy <app-name>` بعد تسجيل الدخول باستخدام `uvx mcp-agent login`. تحزم واجهة سطر الأوامر مشروعك وتهيّئ الأسرار وتكشف نقطة نهاية MCP مدعومة ببيئة تشغيل Temporal متينة. راجع [البدء السريع للسحابة](https://docs.mcp-agent.com/get-started/cloud) للحصول على لقطات شاشة ومخرجات CLI خطوة بخطوة.
 
 <a id="where-is-the-api-reference"></a>
 ### أين مرجع واجهة برمجة التطبيقات؟
