@@ -6,7 +6,7 @@ from mcp_agent.workflows.llm.llm_selector import ModelInfo, ModelSelector
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("ratio", [0.1, 1.0, 3.0, 10.0])
+@pytest.mark.parametrize("ratio", [0, 0.1, 1.0, 3.0, 10.0])
 def test_cost_selection_uses_the_requested_token_ratio(reverse, ratio):
     def model(name, output_cost):
         return ModelInfo(
@@ -70,7 +70,8 @@ def test_cost_selection_swaps_winner_across_token_ratios(reverse, ratio, expecte
     assert selector.select_best_model(prefs).name == expected_name
 
 
-def test_explicit_blended_cost_keeps_precedence_over_token_prices():
+@pytest.mark.parametrize("ratio", [0, 0.1, 10, None])
+def test_explicit_blended_cost_keeps_precedence_over_token_prices(ratio):
     def model(name, blend, output):
         return ModelInfo(
             name=name,
@@ -90,6 +91,6 @@ def test_explicit_blended_cost_keeps_precedence_over_token_prices():
     cheap = model("cheap", 2, 100)
     selector = ModelSelector(models=[expensive, cheap], context=Context())
     assert (
-        selector.select_best_model(ModelPreferences(costPriority=1, ioRatio=0.1))
+        selector.select_best_model(ModelPreferences(costPriority=1, ioRatio=ratio))
         is cheap
     )
