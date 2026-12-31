@@ -12,8 +12,10 @@ from mcp.types import (
     ListPromptsResult,
     ListToolsResult,
     ListResourcesResult,
+    ReadResourceRequest,
     ReadResourceResult,
     ServerCapabilities,
+    ServerResult,
     Prompt,
     Tool,
     TextContent,
@@ -1387,7 +1389,9 @@ class MCPCompoundServer(Server):
         self.list_prompts()(self._list_prompts)
         self.get_prompt()(self._get_prompt)
         self.list_resources()(self._list_resources)
-        self.read_resource()(self._read_resource)
+        # The SDK decorator rebuilds contents from raw data. We already have
+        # a protocol result, including the URI and MIME type of each item.
+        self.request_handlers[ReadResourceRequest] = self._read_resource
 
     async def _list_tools(self) -> List[Tool]:
         """List all tools aggregated from connected MCP servers."""
@@ -1437,16 +1441,9 @@ class MCPCompoundServer(Server):
         resources = await self.aggregator.list_resources()
         return resources
 
-    async def _read_resource(self, uri: str, server_name: str | None = None):
-        """
-        Get a resource from the aggregated servers by URI.
-
-        Args:
-            uri: The URI of the resource to get.
-            server_name: Optional server name
-        """
-        resource = await self.aggregator.read_resource(uri=uri, server_name=server_name)
-        return resource
+    async def _read_resource(self, request: ReadResourceRequest) -> ServerResult:
+        result = await self.aggregator.read_resource(uri=str(request.params.uri))
+        return ServerResult(result)
 
     async def run_stdio_async(self) -> None:
         """Run the server using stdio transport."""

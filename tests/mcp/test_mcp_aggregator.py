@@ -778,6 +778,32 @@ async def test_mcp_aggregator_duplicate_tool_names():
 
 
 @pytest.mark.asyncio
+async def test_mcp_compound_server_reads_resource():
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from mcp.types import BlobResourceContents, ReadResourceResult, TextResourceContents
+    from pydantic import AnyUrl
+
+    uri = AnyUrl("file:///docs/report.txt")
+    result = ReadResourceResult(
+        contents=[
+            TextResourceContents(uri=uri, mimeType="text/plain", text="Report"),
+            BlobResourceContents(
+                uri="file:///docs/data.bin",
+                mimeType="application/octet-stream",
+                blob="AQI=",
+            ),
+        ]
+    )
+    server = mcp_aggregator_mod.MCPCompoundServer(server_names=["docs"])
+    with patch.object(server.aggregator, "read_resource", return_value=result) as read:
+        async with create_connected_server_and_client_session(server) as client:
+            response = await client.read_resource(uri)
+
+    read.assert_awaited_once_with(uri=str(uri))
+    assert response.contents == result.contents
+
+
+@pytest.mark.asyncio
 async def test_mcp_compound_server_list_tools_and_prompts(monkeypatch):
     # Patch MCPAggregator to avoid real async work
     class DummyAggregator:
