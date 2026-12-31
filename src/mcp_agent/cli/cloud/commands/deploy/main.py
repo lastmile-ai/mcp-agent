@@ -554,7 +554,13 @@ async def _deploy_with_retry(
                         app_id=app_id, deployment_metadata=metadata
                     )
                 except Exception as e:
-                    # Fallback: if API rejects deploymentMetadata, retry once without it
+                    # Only retry when the first request actually included metadata.
+                    # Otherwise the fallback would repeat an identical deployment
+                    # request, which can create a duplicate after a timeout.
+                    if metadata is None:
+                        raise
+
+                    # Fallback: if API rejects deploymentMetadata, retry once without it.
                     try:
                         app = await mcp_app_client.deploy_app(
                             app_id=app_id, deployment_metadata=None
