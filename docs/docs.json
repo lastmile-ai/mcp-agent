@@ -39,6 +39,12 @@
             ]
           },
           {
+            "group": "Tutorials",
+            "pages": [
+              "tutorials/your-first-mcp-agent"
+            ]
+          },
+          {
             "group": "MCP Agent SDK",
             "pages": [
               "mcp-agent-sdk/overview",

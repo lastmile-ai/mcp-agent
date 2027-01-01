@@ -1,0 +1,403 @@
+---
+title: "Your first MCP agent in 20 minutes"
+sidebarTitle: "Your first MCP agent"
+description: "A beginner walkthrough: install mcp-agent, build a one-tool agent, run it, read the output line by line, and add a second tool."
+icon: person-running
+---
+
+In 20 minutes you will build a Python agent that talks to the outside world
+through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP):
+
+1. Install `mcp-agent` with the version pins that actually work today.
+2. Configure an MCP server and your API key.
+3. Write a minimal "hello world" agent with **one** MCP tool (fetch a web page).
+4. Run it and understand every line of the output.
+5. Add a **second** tool (read a local file) and watch the agent combine them.
+6. Fix the five errors beginners hit most, using the troubleshooting table.
+
+You do not need any MCP or agent experience — if you can copy, paste and run
+a command, you can finish this. The companion runnable project is
+[`examples/basic/first_mcp_agent/`](https://github.com/lastmile-ai/mcp-agent/tree/main/examples/basic/first_mcp_agent),
+and every output shown below was produced by running it (tested
+2027-01-01 with `mcp-agent==0.2.6`, Python 3.12, OpenAI `gpt-4o-mini` and
+Anthropic `claude-sonnet-4`). Your exact wording will differ; the structure
+will not.
+
+## What you need
+
+- Python 3.10 or newer (`python -V` to check).
+- [uv](https://docs.astral.sh/uv/) — the Python package manager this tutorial uses (`curl -LsSf https://astral.sh/uv/install.sh | sh`).
+- An API key for **OpenAI** (or **Anthropic** — the two-line swap is shown in step 4).
+- Node.js 18+ (optional, only needed for the filesystem server in step 6).
+
+<Note>
+The whole tutorial runs in one terminal from one project directory. Keep
+that directory open — mcp-agent loads its configuration files from the
+current working directory.
+</Note>
+
+## Step 1 — Create the project (2 min)
+
+<Steps>
+  <Step title="Create and enter a project folder">
+    ```bash
+    mkdir first_mcp_agent
+    cd first_mcp_agent
+    ```
+  </Step>
+  <Step title="Create a virtual environment">
+    ```bash
+    uv venv
+    source .venv/bin/activate        # Windows: .venv\Scripts\activate
+    ```
+  </Step>
+</Steps>
+
+## Step 2 — Install mcp-agent with working pins (3 min)
+
+```bash
+uv pip install "mcp-agent[openai]==0.2.6" "mcp<2"
+```
+
+Using Anthropic instead? Install this instead:
+
+```bash
+uv pip install "mcp-agent[anthropic]==0.2.6" "mcp<2" "anthropic<2"
+```
+
+<Warning>
+Why the pins? `mcp-agent` 0.2.6 declares its dependencies without upper
+bounds, so a fresh install today also pulls **mcp 2.x** and **anthropic
+2.x** — and both break it (`mcp.server.fastmcp` was renamed in mcp 2, and
+the Anthropic message converter trips over SDK 2's types). The troubleshooting
+table at the end shows the exact error messages so you can recognize them.
+If you prefer a file, the example project ships a tested
+`requirements.txt` with the same pins.
+</Warning>
+
+## Step 3 — Configure the app and add your API key (2 min)
+
+mcp-agent reads two files from your project directory. Create both.
+
+`mcp_agent.config.yaml` — the app's settings and its MCP servers:
+
+```yaml
+execution_engine: asyncio
+logger:
+  transports: [console]
+  level: info
+
+mcp:
+  servers:
+    # One MCP server = one set of tools the agent can call.
+    # "uvx mcp-server-fetch" is downloaded on first run.
+    fetch:
+      command: "uvx"
+      args: ["mcp-server-fetch"]
+
+openai:
+  default_model: "gpt-4o-mini"
+```
+
+For the Anthropic variant, replace the `openai:` block with:
+
+```yaml
+anthropic:
+  default_model: "claude-sonnet-4-20250514"
+```
+
+`mcp_agent.secrets.yaml` — your keys, kept out of git:
+
+```yaml
+openai:
+  api_key: "sk-your-openai-key"
+```
+
+```bash
+echo "mcp_agent.secrets.yaml" >> .gitignore
+```
+
+<Note>
+Config holds settings; secrets holds keys. Splitting them means you can
+commit `mcp_agent.config.yaml` and share it, while `mcp_agent.secrets.yaml`
+stays private. Never paste a real key into the config file.
+</Note>
+
+## Step 4 — Write the hello-world agent (5 min)
+
+Create `main.py`:
+
+```python
+import asyncio
+
+from mcp_agent.app import MCPApp
+from mcp_agent.agents.agent import Agent
+from mcp_agent.workflows.llm.augmented_llm_openai import OpenAIAugmentedLLM
+
+app = MCPApp(name="first_mcp_agent")
+
+
+async def example_usage() -> str:
+    """Fetch https://modelcontextprotocol.io and summarize it in one sentence."""
+    async with app.run() as agent_app:
+        logger = agent_app.logger
+
+        agent = Agent(
+            name="fetcher",
+            instruction="""You can fetch web pages.
+                Return the requested information when asked.""",
+            server_names=["fetch"],
+        )
+
+        async with agent:
+            logger.info("Connected to MCP servers")
+
+            llm = await agent.attach_llm(OpenAIAugmentedLLM)
+            result = await llm.generate_str(
+                "Fetch https://modelcontextprotocol.io and summarize "
+                "what the Model Context Protocol is in one sentence."
+            )
+            logger.info("Agent response", data={"result": result})
+            return result
+
+
+if __name__ == "__main__":
+    asyncio.run(example_usage())
+```
+
+Line by line:
+
+- `MCPApp(name="first_mcp_agent")` — creates the application. The name shows
+  up in logs and traces. On startup the app loads `mcp_agent.config.yaml`
+  and `mcp_agent.secrets.yaml` from the current directory.
+- `app.run()` — an async context manager that boots everything the agent
+  needs: the logger, the MCP server connections, tracing. Everything inside
+  the `async with` block runs against a live app.
+- `Agent(name=..., instruction=..., server_names=["fetch"])` — defines the
+  agent. `instruction` is its system prompt: who it is and what it does.
+  `server_names` is the important one — it restricts the agent to the tools
+  published by the named MCP servers (here, only `fetch`). An agent can only
+  use tools from servers it is allowed to see.
+- `async with agent:` — connects the agent to its MCP servers.
+- `agent.attach_llm(OpenAIAugmentedLLM)` — combines the agent's tools with a
+  language model. "Augmented" means the model runs in a tool-calling loop:
+  it can decide to call a tool, see the result, and continue.
+- `llm.generate_str(prompt)` — one prompt in, one final answer out. Under
+  the hood the model plans, calls tools as needed, and composes the reply.
+- `asyncio.run(...)` — the standard Python entry point for async code.
+
+<Tabs>
+  <Tab title="Anthropic variant">
+    Two lines change:
+
+    ```python
+    from mcp_agent.workflows.llm.augmented_llm_anthropic import AnthropicAugmentedLLM
+    # ...
+    llm = await agent.attach_llm(AnthropicAugmentedLLM)
+    ```
+
+    Everything else — config file shape, secrets file, agent code — is identical.
+  </Tab>
+</Tabs>
+
+## Step 5 — Run it and read the output (4 min)
+
+```bash
+python main.py
+```
+
+The first run downloads `mcp-server-fetch` via `uvx`, so it can take half a
+minute before anything happens. Then you will see output shaped like this
+(trimmed; timestamps and the session id differ for you):
+
+```text
+[INFO] ... mcp_agent.core.context - Configuring logger with level: info
+[INFO] ... mcp_agent.first_mcp_agent - Loading subagents from configuration...
+[INFO] ... mcp_agent.first_mcp_agent - MCPApp initialized
+{
+  "data": {
+    "progress_action": "Running",
+    "target": "first_mcp_agent",
+    "agent_name": "mcp_application_loop",
+    "session_id": "2083ab86-82ad-4ec0-a54b-361872ac0b92"
+  }
+}
+[INFO] ... mcp_agent.mcp.mcp_connection_manager - fetch: Up and running with a persistent connection!
+[INFO] ... mcp_agent.first_mcp_agent - Connected to MCP servers
+[INFO] ... mcp_agent.mcp.mcp_aggregator.fetcher - Requesting tool call
+{
+  "data": {
+    "progress_action": "Calling Tool",
+    "tool_name": "fetch",
+    "server_name": "fetch",
+    "agent_name": "fetcher"
+  }
+}
+HTTP Request: GET https://modelcontextprotocol.io/robots.txt "HTTP/1.1 200 OK"
+HTTP Request: GET https://modelcontextprotocol.io/ "HTTP/1.1 308 Permanent Redirect"
+HTTP Request: GET https://modelcontextprotocol.io/docs/2026-07-28/getting-started/intro "HTTP/1.1 200 OK"
+[INFO] ... mcp_agent.first_mcp_agent - Agent response
+{
+  "data": {
+    "result": "The Model Context Protocol (MCP) is an open-source standard
+      that provides a universal way for AI applications to connect to
+      external systems — data sources, tools, and workflows."
+  }
+}
+[INFO] ... mcp_agent.mcp.mcp_aggregator.fetcher - Last aggregator closing, shutting down all persistent connections...
+[INFO] ... mcp_agent.mcp.mcp_connection_manager - Disconnecting all persistent server connections...
+[INFO] ... MCPApp cleanup
+{
+  "data": {
+    "progress_action": "Finished",
+    "target": "first_mcp_agent",
+    "agent_name": "mcp_application_loop"
+  }
+}
+```
+
+What each part means:
+
+- **`MCPApp initialized` / the `Running` JSON block** — the app booted, read
+  your config, and started its work loop. `session_id` identifies this run;
+  it is how traces and logs are grouped.
+- **`fetch: Up and running with a persistent connection!`** — mcp-agent
+  launched `uvx mcp-server-fetch` as a subprocess and connected to it over
+  MCP. This line is the moment your agent gains a tool.
+- **`Connected to MCP servers`** — your own `logger.info` from `main.py`.
+- **`Requesting tool call` + the `Calling Tool` JSON block** — the model
+  decided it needed the `fetch` tool and chose the arguments
+  (`tool_name: fetch`, `server_name: fetch`, `agent_name: fetcher`). This is
+  the agent loop doing its job: plan → call tool → observe result.
+- **The `HTTP Request:` lines** — the fetch server (running in its own
+  subprocess) performing the real web requests. It checks `robots.txt`
+  first, follows the redirect, and retrieves the page.
+- **`Agent response` + `data.result`** — the model composed its final answer
+  from the fetched page and your one-sentence instruction returned it. Your
+  wording will differ; the shape is the same.
+- **The closing lines** — clean shutdown: the aggregator closes, MCP
+  connections are disconnected, the app cleans up, and a `Finished` event is
+  emitted. If the process exited without these, something crashed.
+
+<Note>
+If the answer comes back without any `Calling Tool` block, the model simply
+answered from memory or refused the tool call. Rephrase the prompt
+("Use the fetch tool to ...") and run again.
+</Note>
+
+## Step 6 — Add a second tool (3 min)
+
+Tools arrive in bundles: each MCP server you declare in the config publishes
+its tools, and `server_names` decides which bundle an agent may use. Adding
+a second tool means adding a second MCP server.
+
+Create a file for the agent to read, then add the filesystem server:
+
+```bash
+echo "My first MCP agent tutorial file. The secret word is phetch." > hello.txt
+```
+
+`mcp_agent.config.yaml` — add a `filesystem` server under `mcp.servers`:
+
+```yaml
+mcp:
+  servers:
+    fetch:
+      command: "uvx"
+      args: ["mcp-server-fetch"]
+    filesystem:
+      command: "npx"
+      args: ["-y", "@modelcontextprotocol/server-filesystem"]
+```
+
+`main.py` — allow the agent to use both servers, and tell the filesystem
+server which directory it may see (by default it sees none):
+
+```python
+agent = Agent(
+    name="fetcher",
+    instruction="""You can fetch web pages and read local files.
+        Return the requested information when asked.""",
+    server_names=["fetch", "filesystem"],   # <-- both servers now
+)
+
+async with app.run() as agent_app:
+    logger = agent_app.logger
+    context = agent_app.context
+
+    # Grant the filesystem server access to the current directory
+    context.config.mcp.servers["filesystem"].args.append(os.getcwd())
+```
+
+(add `import os` at the top, and change the prompt to):
+
+```python
+result = await llm.generate_str(
+    "Read the file hello.txt and tell me what it says, then fetch "
+    "https://modelcontextprotocol.io and summarize it in one sentence."
+)
+```
+
+Run `python main.py` again. The output now shows **two** tool calls — the
+agent reads the local file and fetches the web page, then combines both
+into one answer:
+
+```text
+[INFO] ... mcp_agent.mcp.mcp_aggregator.fetcher - Requesting tool call
+{
+  "data": {
+    "progress_action": "Calling Tool",
+    "tool_name": "read_text_file",
+    "server_name": "filesystem",
+    "agent_name": "fetcher"
+  }
+}
+...
+{
+  "data": {
+    "progress_action": "Calling Tool",
+    "tool_name": "fetch",
+    "server_name": "fetch",
+    "agent_name": "fetcher"
+  }
+}
+...
+[INFO] ... mcp_agent.first_mcp_agent - Agent response
+{
+  "data": {
+    "result": "**hello.txt says:** \"My first MCP agent tutorial file.
+      The secret word is phetch.\"  **Summary:** The Model Context
+      Protocol (MCP) is an open-source standard ..."
+  }
+}
+```
+
+That is the whole mental model of mcp-agent: **servers publish tools,
+agents are granted servers, the LLM decides which tools to call.** Every
+more complex example in this repo is the same loop with more servers,
+agents or workflows.
+
+## Step 7 — Troubleshooting: the five errors beginners hit
+
+| # | What you see | What's happening | Fix |
+| --- | --- | --- | --- |
+| 1 | `ModuleNotFoundError: No module named 'mcp.server.fastmcp'` right after `pip install` | The installer pulled **mcp 2.x**, which renamed `FastMCP`; mcp-agent 0.2.6 needs mcp 1.x. | `uv pip install "mcp<2"` and run again. |
+| 2 | `TypeError: Cannot instantiate typing.Union` inside `multipart_converter_anthropic.py` (Anthropic variant only) | The installer pulled **anthropic SDK 2.x**, whose message types changed. | `uv pip install "anthropic<2"` and run again. |
+| 3 | `AuthenticationError: 401` / "incorrect API key", or the key prompt never appears | The key is missing or wrong in `mcp_agent.secrets.yaml`, or you ran `python main.py` from a different directory so the secrets file was never loaded. | Check the file contents, and run from the project directory (the one containing both yaml files). |
+| 4 | `uvx: command not found` / `npx: command not found`, or the run hangs for a long time before "Up and running" | MCP servers are launched as subprocesses with `uvx` (fetch) or `npx` (filesystem). The first `uvx` run downloads the server package, which is slow on a cold cache or behind a proxy. | Install [uv](https://docs.astral.sh/uv/) and Node.js 18+. Wait out the first download (30–60 s is normal). |
+| 5 | The filesystem tool answers "no such file" (ENOENT) for a file you can see | The filesystem server only sees the directories passed in its `args` — by default, none. | Grant it the directory, as in step 6: `context.config.mcp.servers["filesystem"].args.append(os.getcwd())`. |
+
+<Note>
+Also common but not an error: HTTP 429 from the model provider means you
+hit a rate limit — wait a minute and re-run. And if a run seems stuck at
+`Requesting tool call`, the tool subprocess may have crashed; re-run and
+read the lines just above the hang.
+</Note>
+
+## Where to go next
+
+- [Quickstart](/get-started/quickstart) — the multi-tool finder agent that powers it.
+- [Connecting to MCP servers](/mcp-agent-sdk/core-components/connecting-to-mcp-servers) — all the ways to attach servers (stdio, SSE, hosted).
+- [Agents](/mcp-agent-sdk/core-components/agents) — instructions, tool filters, sub-agents.
+- [Effective agent patterns](/mcp-agent-sdk/effective-patterns/overview) — routers, planners, parallel fan-out.
+- The [example gallery](https://github.com/lastmile-ai/mcp-agent/tree/main/examples) — runnable projects for every pattern.
