@@ -77,10 +77,9 @@ On screen: main.py with the four log moments highlighted in sequence
 
 > "Here's the whole mental model of mcp-agent: servers publish tools,
 > agents are granted servers, and the LLM decides which tools to call.
-> Adding a second tool means adding a second server. I create a file, add
+> For this example, I create a sample file, add
 > a filesystem server to the config, list both servers in the agent, and
-> grant the filesystem server access to my current directory — by default
-> it sees nothing, which is the number one 'where is my file' confusion.
+> allow access only to the sample-files directory. My API keys stay outside it.
 > Run again: two tool calls — read the local file, fetch the web page —
 > and one combined answer. Same loop, more tools."
 
@@ -147,8 +146,8 @@ and session ids.
 | S08 | 3 | `mcp_agent.secrets.yaml` + `.gitignore` | 12 s | Zoom on `api_key` line; key value blurred |
 | S09 | 4 | `main.py` overview scroll | 12 s | Highlight Agent(...) and generate_str blocks |
 | S10 | 4 | `python main.py` full run (real, unedited pace) | 30 s | Four zoom/punch-in moments per storyboard Scene 4 |
-| S11 | 5 | `hello.txt` creation + config diff | 14 s | Diff view or side-by-side |
-| S12 | 5 | Code diff (server_names, args.append) | 10 s | Highlight the two changed lines |
+| S11 | 5 | `sample-files/hello.txt` creation + config diff | 14 s | Diff view or side-by-side |
+| S12 | 5 | Show the Path import, sample directory, context and server arguments | 10 s | Highlight both server names and the new prompt with the absolute file path |
 | S13 | 5 | Second run showing both tool calls + combined answer | 24 s | Zoom on each `Calling Tool` block |
 | S14 | 6 | Troubleshooting table (static render from the tutorial) | 34 s | Row-by-row highlight synced to VO |
 | S15 | 7 | Final successful run (reuse S10 tail or new short run) | 12 s | |
@@ -162,7 +161,7 @@ Total ≈ 4:30 excluding transitions.
 
 - [ ] Fresh machine or clean venv; run the **exact** commands from the tutorial once end-to-end (this is also the "tested before submission" evidence for the PR).
 - [ ] Reproduce error #1 (`mcp<2` trap) and error #2 (`anthropic<2` trap) once each; save the real tracebacks for S04.
-- [ ] Prepare `hello.txt` and the second-tool config/code diffs (S11–S13) so the run shows two tool calls.
+- [ ] Prepare `sample-files/hello.txt` and the second-tool config/code diffs (S11–S13) so the run shows two tool calls.
 - [ ] Verify the model answers deterministically enough for capture (re-run until the fetch + summarize flow succeeds; keep that run's log).
 - [ ] Terminal set to dark theme, large font; hide personal paths; blur key/session ids in post.
 - [ ] Record voiceover separately if possible; sync in post.

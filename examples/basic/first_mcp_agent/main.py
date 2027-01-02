@@ -4,7 +4,7 @@ Companion to the tutorial at docs/tutorials/your-first-mcp-agent.mdx.
 Tested with mcp-agent==0.2.6, mcp 1.30.0, openai 3.77.0 / anthropic 1.17.0,
 Python 3.12 (see requirements.txt for the pins that matter).
 
-For the Anthropic variant, see the two-line swap described in the
+For the Anthropic variant, see the provider configuration and Python changes in the
 tutorial (import AnthropicAugmentedLLM and pass it to attach_llm).
 """
 

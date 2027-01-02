@@ -22,5 +22,5 @@ cp mcp_agent.secrets.yaml.example mcp_agent.secrets.yaml
 python main.py
 ```
 
-`hello.txt` is used by the tutorial's "add a second tool" step, where the
-filesystem MCP server is pointed at this directory.
+`sample-files/hello.txt` is used by the tutorial's "add a second tool" step, where the
+filesystem MCP server gets access only to `sample-files`. Keep your keys in the parent directory.
