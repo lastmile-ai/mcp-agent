@@ -4,6 +4,7 @@ This gallery collects runnable projects from `/examples` that correspond to sect
 
 ## Basic agents
 
+- **First MCP agent** (`examples/basic/first_mcp_agent/`) — guided 20-minute beginner tutorial: one-tool agent, expected output explained line by line, then a second tool. Run `uv run main.py`. Docs: [Your first MCP agent in 20 minutes](https://docs.mcp-agent.com/tutorials/your-first-mcp-agent).
 - **Finder agent** (`examples/basic/mcp_basic_agent/`) — multi-tool hello world that powers the Quickstart. Run `uv run main.py`. Docs: [Quickstart](https://docs.mcp-agent.com/get-started/quickstart).
 - **Hello world** (`examples/basic/mcp_hello_world/`) — minimal agent with inline configuration and scripted tool wiring. Run `uv run main.py`. Docs: [Welcome](https://docs.mcp-agent.com/get-started/welcome).
 - **Agent factory** (`examples/basic/agent_factory/`) — load `AgentSpec` definitions from YAML and compose routers programmatically. Run `uv run main.py`. Docs: [Agents](https://docs.mcp-agent.com/mcp-agent-sdk/core-components/agents).

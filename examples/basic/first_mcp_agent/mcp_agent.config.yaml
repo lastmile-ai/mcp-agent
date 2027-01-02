@@ -1,0 +1,23 @@
+$schema: ../../../schema/mcp-agent.config.schema.json
+
+execution_engine: asyncio
+logger:
+  transports: [console]
+  level: info
+
+mcp:
+  servers:
+    # One MCP server = one set of tools the agent can call.
+    # "uvx mcp-server-fetch" is downloaded on first run.
+    fetch:
+      command: "uvx"
+      args: ["mcp-server-fetch"]
+
+openai:
+  # API keys live in mcp_agent.secrets.yaml (gitignored), not here.
+  default_model: "gpt-4o-mini"
+
+# Anthropic variant: uncomment, put your key in mcp_agent.secrets.yaml,
+# and swap the LLM class in main.py (see the tutorial).
+# anthropic:
+#   default_model: "claude-sonnet-4-6"

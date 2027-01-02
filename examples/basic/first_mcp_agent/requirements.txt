@@ -1,0 +1,13 @@
+# Tested 2027-01-01 with Python 3.12, uv, mcp-agent 0.2.6,
+# mcp 1.30.0, openai 3.77.0 and anthropic 1.17.0.
+#
+# mcp-agent 0.2.6 declares its dependencies without upper bounds, so a
+# fresh install today also pulls mcp 2.x and anthropic 2.x, both of which
+# break it. Pin them as below (see the tutorial's troubleshooting table).
+mcp-agent[openai]==0.2.6
+mcp<2
+
+# Anthropic variant instead of the line above:
+# mcp-agent[anthropic]==0.2.6
+# mcp<2
+# anthropic<2
