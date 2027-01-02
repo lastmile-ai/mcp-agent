@@ -20,4 +20,4 @@ openai:
 # Anthropic variant: uncomment, put your key in mcp_agent.secrets.yaml,
 # and swap the LLM class in main.py (see the tutorial).
 # anthropic:
-#   default_model: "claude-sonnet-4-20250514"
+#   default_model: "claude-sonnet-4-6"
